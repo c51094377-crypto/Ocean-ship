@@ -143,7 +143,14 @@
         exp: num('exp', 1.05),
         fov: num('fov', 55.0),
         time: num('time', 16.2),
-        az: num('az', 215.0)
+        az: num('az', 215.0),
+        wind: num('wind', 1.15),
+        wdir: num('wdir', 35.0),
+        wave: num('wave', 1.0),
+        chop: num('chop', 1.4),
+        foam: num('foam', 1.2),
+        cloud: num('cloud', 0.44),
+        atmo: num('atmo', 1.0)
       };
     }
 
@@ -193,7 +200,7 @@
     const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.7);
     scene.add(hemiLight);
 
-    // ワールドマップ空間のルート（指定されたワールド注視点・座標系に固定）
+    // ワールドマップ空間のルート（指定されたワールド座標系に固定配置）
     const worldMapGroup = new THREE.Group();
     worldMapGroup.position.set(worldCfg.tx, 0, worldCfg.tz);
     scene.add(worldMapGroup);
@@ -202,7 +209,7 @@
     grid.visible = false;
     worldMapGroup.add(grid);
 
-    // カメラがワールド空間を自由に見回し・移動・ズームする設定（モデルは回転させない）
+    // カメラ操作でワールド空間内を自由に見回し・移動・ズームする（モデル自体は回さない）
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.enableRotate = true;
@@ -226,7 +233,7 @@
     }
 
     function placeModelOnWorldMap(object) {
-      // ワールドマップ座標系（worldMapGroup）上にそのまま配置（モデル自体は回転させない）
+      // ワールドマップ座標系（worldMapGroup）上に配置し、海面（y = 0）基準に合わせる
       object.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(object);
       if (!box.isEmpty()) {
