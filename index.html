@@ -3,74 +3,107 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GLB Ship + Gravity & Buoyancy over Ocean Engine</title>
+  <title>GLB Ship &amp; Ocean Buoyancy Engine</title>
   <style>
+    :root {
+      --bg: rgba(8, 16, 28, 0.78);
+      --panel: rgba(12, 24, 42, 0.84);
+      --border: rgba(148, 210, 255, 0.22);
+      --text: #eef7ff;
+      --muted: #9ec0dc;
+      --accent: #4cc9f0;
+      --accent-2: #72efdd;
+    }
+
     * {
       box-sizing: border-box;
       user-select: none;
     }
+
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #06101a;
-      color: #e8f1f8;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+      background: #050b14;
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
     }
-    #ocean-frame {
+
+    #canvas-wrap {
       position: fixed;
       inset: 0;
       width: 100%;
       height: 100%;
-      border: none;
-      z-index: 1;
     }
-    #ship-wrap {
-      position: fixed;
-      inset: 0;
+
+    canvas {
+      display: block;
       width: 100%;
       height: 100%;
-      z-index: 5;
-      pointer-events: none;
+      touch-action: none;
     }
-    #ship-wrap.drag-over {
-      outline: 3px dashed #56c8ff;
-      outline-offset: -8px;
-      pointer-events: auto;
-    }
+
     .hud-top {
       position: fixed;
       top: 14px;
       left: 14px;
-      z-index: 20;
+      right: 14px;
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
-      align-items: center;
-      max-width: calc(100vw - 28px);
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      pointer-events: none;
+      z-index: 10;
     }
+
+    .badge, .controls-bar, .panel {
+      pointer-events: auto;
+      background: var(--panel);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+
     .badge {
-      background: rgba(8, 19, 31, 0.78);
-      border: 1px solid rgba(155, 212, 255, 0.25);
-      backdrop-filter: blur(10px);
-      padding: 7px 12px;
-      border-radius: 10px;
+      padding: 10px 14px;
+      max-width: 560px;
+    }
+
+    .badge-title {
       font-size: 12px;
-      line-height: 1.4;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: var(--accent-2);
+      text-transform: uppercase;
     }
-    .badge strong {
-      color: #79d6ff;
-      font-weight: 600;
+
+    .badge-sub {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
     }
-    button, .file-btn, a.link-btn {
-      background: rgba(16, 38, 60, 0.88);
-      color: #eef7ff;
-      border: 1px solid rgba(135, 206, 250, 0.35);
-      border-radius: 9px;
-      padding: 7px 12px;
+
+    .controls-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+    }
+
+    button, .file-label {
+      appearance: none;
+      border: 1px solid rgba(148, 210, 255, 0.28);
+      background: rgba(24, 48, 78, 0.72);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 7px 11px;
       font-size: 12px;
       font-weight: 600;
       cursor: pointer;
@@ -78,138 +111,185 @@
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      backdrop-filter: blur(10px);
-      text-decoration: none;
     }
-    button:hover, .file-btn:hover, a.link-btn:hover {
-      background: rgba(28, 66, 102, 0.95);
-      border-color: rgba(165, 224, 255, 0.65);
+
+    button:hover, .file-label:hover {
+      background: rgba(38, 74, 118, 0.88);
+      border-color: var(--accent);
     }
-    button:active, .file-btn:active, a.link-btn:active {
-      transform: scale(0.98);
+
+    button:active {
+      transform: translateY(1px);
     }
-    button.accent {
-      background: linear-gradient(135deg, #1976d2, #00acc1);
-      border-color: rgba(150, 245, 255, 0.6);
-      color: #ffffff;
+
+    button.primary, .file-label.primary {
+      background: linear-gradient(135deg, rgba(76, 201, 240, 0.28), rgba(114, 239, 221, 0.22));
+      border-color: rgba(114, 239, 221, 0.65);
     }
-    button.active-mode {
-      background: #0284c7;
-      border-color: #7dd3fc;
-    }
+
     input[type="file"] {
       display: none;
     }
-    #panel {
+
+    .panel {
       position: fixed;
-      top: 64px;
+      top: 76px;
       right: 14px;
-      width: 310px;
-      max-width: calc(100vw - 28px);
-      max-height: calc(100vh - 84px);
+      width: 318px;
+      max-height: calc(100vh - 124px);
       overflow-y: auto;
-      z-index: 25;
-      background: rgba(8, 19, 31, 0.85);
-      border: 1px solid rgba(155, 212, 255, 0.25);
-      backdrop-filter: blur(14px);
-      border-radius: 14px;
       padding: 14px;
-      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
-      font-size: 12px;
+      z-index: 10;
+      transition: opacity 0.2s ease, transform 0.2s ease;
     }
-    #panel.collapsed {
-      display: none;
+
+    .panel.hidden {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(14px);
     }
+
     .panel-section {
-      border-bottom: 1px solid rgba(255, 255, 255, 0.09);
-      padding-bottom: 11px;
-      margin-bottom: 11px;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid rgba(148, 210, 255, 0.14);
     }
+
     .panel-section:last-child {
-      border-bottom: none;
-      padding-bottom: 0;
       margin-bottom: 0;
+      padding-bottom: 0;
+      border-bottom: none;
     }
-    .panel-title {
+
+    .section-heading {
       font-size: 11px;
       font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: #7fd6ff;
+      letter-spacing: 0.08em;
+      color: var(--accent);
       margin-bottom: 8px;
+      text-transform: uppercase;
+    }
+
+    .row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 12px;
+    }
+
+    .row label {
+      color: var(--text);
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 6px;
     }
-    .ctrl-row {
+
+    .val {
+      font-variant-numeric: tabular-nums;
+      color: var(--accent-2);
+      font-weight: 600;
+      min-width: 48px;
+      text-align: right;
+    }
+
+    input[type="range"] {
+      grid-column: 1 / -1;
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+      margin: 0;
+    }
+
+    .fixed-spec {
+      background: rgba(76, 201, 240, 0.1);
+      border: 1px solid rgba(76, 201, 240, 0.3);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--text);
       margin-bottom: 8px;
     }
-    .ctrl-label {
-      display: flex;
-      justify-content: space-between;
-      margin-bottom: 3px;
-      color: #d6e9f8;
-    }
-    .ctrl-val {
-      font-variant-numeric: tabular-nums;
-      color: #8ee3ff;
-      font-weight: 600;
-    }
-    input[type="range"] {
-      width: 100%;
-      accent-color: #38bdf8;
-      cursor: pointer;
-    }
-    .btn-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 6px;
-      margin-top: 6px;
-    }
-    .telemetry {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 11px;
-      line-height: 1.55;
-      color: #bde6ff;
-      background: rgba(4, 11, 19, 0.7);
-      padding: 8px 10px;
-      border-radius: 8px;
-      border: 1px solid rgba(120, 195, 255, 0.14);
-    }
-    .help-footer {
+
+    .drop-overlay {
       position: fixed;
-      bottom: 12px;
-      left: 14px;
-      z-index: 20;
-      background: rgba(8, 19, 31, 0.72);
-      border: 1px solid rgba(155, 212, 255, 0.18);
-      backdrop-filter: blur(8px);
-      padding: 6px 11px;
-      border-radius: 8px;
-      font-size: 11px;
-      color: #c8e1f5;
+      inset: 0;
+      background: rgba(6, 18, 34, 0.82);
+      border: 3px dashed var(--accent-2);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 30;
       pointer-events: none;
     }
-    #toast {
+
+    .drop-overlay.active {
+      display: flex;
+    }
+
+    .drop-box {
+      background: rgba(12, 28, 48, 0.94);
+      padding: 26px 36px;
+      border-radius: 16px;
+      text-align: center;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--accent-2);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    }
+
+    .toast {
       position: fixed;
-      bottom: 18px;
-      right: 18px;
-      z-index: 40;
-      background: rgba(14, 116, 144, 0.94);
-      color: #ffffff;
-      padding: 9px 14px;
-      border-radius: 10px;
+      bottom: 44px;
+      left: 50%;
+      transform: translateX(-50%) translateY(12px);
+      background: rgba(12, 28, 48, 0.94);
+      border: 1px solid var(--accent-2);
+      color: var(--text);
+      padding: 8px 16px;
+      border-radius: 999px;
       font-size: 12px;
       font-weight: 600;
       opacity: 0;
-      transform: translateY(8px);
-      transition: opacity 0.2s ease, transform 0.2s ease;
       pointer-events: none;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      z-index: 25;
     }
-    #toast.show {
+
+    .toast.show {
       opacity: 1;
-      transform: translateY(0);
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .help-bar {
+      position: fixed;
+      left: 14px;
+      bottom: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      z-index: 10;
+      max-width: calc(100vw - 28px);
+    }
+
+    .telemetry {
+      position: fixed;
+      right: 14px;
+      bottom: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent-2);
+      z-index: 10;
     }
   </style>
   <script type="importmap">
@@ -222,116 +302,183 @@
   </script>
 </head>
 <body>
-  <iframe
-    id="ocean-frame"
-    src="https://c51094377-crypto.github.io/Ocean/#q=Auto&time=7.05&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=0.50&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=9.94&cy=4.77&cz=73.20&tx=1.45&ty=17.58&tz=4.61&dpr=2.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-    allow="autoplay; fullscreen"
-  ></iframe>
-
-  <div id="ship-wrap"></div>
+  <div id="canvas-wrap"></div>
 
   <div class="hud-top">
     <div class="badge">
-      <strong>GLB Ship + Gravity</strong> | 固定: 重量 10.00 t / 喫水オフセット 0.35
+      <div class="badge-title">GLB Ship &amp; Ocean Gravity Buoyancy Simulator</div>
+      <div class="badge-sub" id="model-status">モデル: 内蔵デモ船 (10.0t固定 / 喫水オフセット 0.35m) — .glb / .gltf をドロップまたは選択して読み込み</div>
     </div>
-    <label class="file-btn" for="glb-input">
-      GLB / GLTF 読込
-    </label>
-    <input type="file" id="glb-input" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" />
-    <button id="btn-demo-ship">デモ船体</button>
-    <button id="btn-drop-ship" class="accent">空から落下 (重力テスト)</button>
-    <button id="btn-reset-ship">姿勢リセット</button>
-    <button id="btn-pointer-mode">カメラ操作: 海洋(iframe)</button>
-    <a id="link-direct-ocean" class="link-btn" href="https://c51094377-crypto.github.io/Ocean/#q=Auto&time=7.05&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=0.50&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=9.94&cy=4.77&cz=73.20&tx=1.45&ty=17.58&tz=4.61&dpr=2.50&tm=aces&exp=1.05&fov=55.0&pano=3" target="_blank" rel="noopener noreferrer">
-      単独でOceanを開く
-    </a>
-    <button id="btn-toggle-panel">パネル表示/隠す</button>
+
+    <div class="controls-bar">
+      <label class="file-label primary" for="glb-input">GLB読込</label>
+      <input id="glb-input" type="file" accept=".glb,.gltf,model/gltf-binary,model/gltf+json" />
+      <button id="btn-demo-ship">デモ船に戻す</button>
+      <button id="btn-drop">重力落下テスト</button>
+      <button id="btn-impulse">波浪衝撃</button>
+      <button id="btn-reset">位置リセット</button>
+      <button id="btn-copy-url">URLコピー</button>
+      <button id="btn-toggle-ui">UI表示切替</button>
+    </div>
   </div>
 
-  <div id="panel">
+  <aside class="panel" id="control-panel">
     <div class="panel-section">
-      <div class="panel-title">
-        <span>重力・浮力物理（固定パラメータ）</span>
-        <span id="model-name-tag" style="color:#a5f3fc;font-weight:500;">DemoShip</span>
+      <div class="section-heading">固定船体仕様（重力＆喫水）</div>
+      <div class="fixed-spec">
+        <div><strong>船体重量:</strong> 10.0 t (10,000 kg 固定)</div>
+        <div><strong>喫水オフセット:</strong> +0.35 m (固定)</div>
+        <div><strong>重力加速度:</strong> 9.81 m/s² (下向き常時作用)</div>
       </div>
-      <div class="ctrl-row">
-        <div class="ctrl-label"><span>重力加速度 g (m/s²)</span><span class="ctrl-val" id="val-gravity">9.81</span></div>
-        <input type="range" id="rng-gravity" min="0.0" max="24.5" step="0.01" value="9.81" />
+      <div class="row">
+        <label>浮力係数 <span class="val" id="v-buoyancy">1.00</span></label>
+        <input id="s-buoyancy" type="range" min="0.4" max="2.2" step="0.02" value="1.00" />
       </div>
-      <div class="ctrl-row">
-        <div class="ctrl-label"><span>船体重量 (固定)</span><span class="ctrl-val">10.00 t (10,000 kg)</span></div>
-      </div>
-      <div class="ctrl-row">
-        <div class="ctrl-label"><span>喫水オフセット (固定)</span><span class="ctrl-val">0.35</span></div>
-      </div>
-      <div class="ctrl-row">
-        <div class="ctrl-label"><span>基準水面高さ (m)</span><span class="ctrl-val" id="val-waterline">0.00</span></div>
-        <input type="range" id="rng-waterline" min="-5.0" max="5.0" step="0.05" value="0.00" />
-      </div>
-      <div class="ctrl-row">
-        <div class="ctrl-label"><span>船体スケール倍率</span><span class="ctrl-val" id="val-scale">1.00x</span></div>
-        <input type="range" id="rng-scale" min="0.2" max="4.0" step="0.05" value="1.00" />
-      </div>
-      <div class="btn-grid">
-        <button id="btn-impulse-up">上向き衝撃</button>
-        <button id="btn-impulse-roll">横揺れ衝撃</button>
+      <div class="row">
+        <label>モデルスケール <span class="val" id="v-scale">1.00</span></label>
+        <input id="s-scale" type="range" min="0.3" max="3.0" step="0.05" value="1.00" />
       </div>
     </div>
 
     <div class="panel-section">
-      <div class="panel-title"><span>船体テレメトリ</span></div>
-      <div class="telemetry" id="telemetry-box">初期化中...</div>
+      <div class="section-heading">海洋＆環境パラメータ（URLハッシュ同期）</div>
+      <div class="row">
+        <label>時刻 (time) <span class="val" id="v-time">16.20</span></label>
+        <input id="s-time" type="range" min="0" max="24" step="0.05" value="16.20" />
+      </div>
+      <div class="row">
+        <label>方位角 (az) <span class="val" id="v-az">215</span></label>
+        <input id="s-az" type="range" min="0" max="360" step="1" value="215" />
+      </div>
+      <div class="row">
+        <label>風力 (wind) <span class="val" id="v-wind">1.15</span></label>
+        <input id="s-wind" type="range" min="0" max="3.0" step="0.05" value="1.15" />
+      </div>
+      <div class="row">
+        <label>波高 (wave) <span class="val" id="v-wave">0.65</span></label>
+        <input id="s-wave" type="range" min="0" max="2.5" step="0.05" value="0.65" />
+      </div>
+      <div class="row">
+        <label>さざ波 (chop) <span class="val" id="v-chop">1.40</span></label>
+        <input id="s-chop" type="range" min="0" max="3.0" step="0.05" value="1.40" />
+      </div>
+      <div class="row">
+        <label>白波フォーム (foam) <span class="val" id="v-foam">2.20</span></label>
+        <input id="s-foam" type="range" min="0" max="4.0" step="0.05" value="2.20" />
+      </div>
+      <div class="row">
+        <label>透明度 (clarity) <span class="val" id="v-clarity">0.10</span></label>
+        <input id="s-clarity" type="range" min="0" max="1.0" step="0.02" value="0.10" />
+      </div>
+      <div class="row">
+        <label>ゴッドレイ (rays) <span class="val" id="v-rays">2.00</span></label>
+        <input id="s-rays" type="range" min="0" max="4.0" step="0.05" value="2.00" />
+      </div>
+      <div class="row">
+        <label>露光 (exp) <span class="val" id="v-exp">1.05</span></label>
+        <input id="s-exp" type="range" min="0.4" max="2.2" step="0.02" value="1.05" />
+      </div>
+      <div class="row">
+        <label>視野角 (fov) <span class="val" id="v-fov">55.0</span></label>
+        <input id="s-fov" type="range" min="30" max="85" step="0.5" value="55.0" />
+      </div>
     </div>
+  </aside>
+
+  <div class="drop-overlay" id="drop-overlay">
+    <div class="drop-box">.glb / .gltf ファイルをドロップして船体モデルを読み込み</div>
   </div>
 
-  <div class="help-footer">
-    W・S / ↑・↓=前後進 / A・D / ←・→=旋回 / Space=浮上ブースト / 「カメラ操作切替」で船側視点操作も切替可能
-  </div>
+  <div class="toast" id="toast"></div>
 
-  <div id="toast"></div>
+  <div class="help-bar">
+    左ドラッグ: 視点回転 / 右ドラッグ: パン / ホイール: ズーム | WASD・矢印キー: 船の前後進・旋回
+  </div>
+  <div class="telemetry" id="telemetry">Y: 0.00m | Vy: 0.00m/s | Pitch: 0.0° | Roll: 0.0°</div>
 
   <script type="module">
     import * as THREE from 'three';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-    // 船体重量 10t (10,000 kg) と 喫水オフセット 0.35 を固定値として定義
-    const FIXED_SHIP_MASS_KG = 10000;
-    const FIXED_DRAFT_OFFSET = 0.35;
+    // ユーザー指定の固定パラメータ
+    const FIXED_SHIP_MASS_TONS = 10.0;
+    const FIXED_SHIP_MASS_KG = FIXED_SHIP_MASS_TONS * 1000.0; // 10t = 10,000 kg
+    const FIXED_DRAFT_OFFSET = 0.35; // 喫水オフセット 0.35m 固定
+    const GRAVITY = 9.81;
 
-    const oceanFrame = document.getElementById('ocean-frame');
-    const shipWrap = document.getElementById('ship-wrap');
+    // URLハッシュの初期値
+    const DEFAULT_PARAMS = {
+      q: 'Auto',
+      time: 16.20,
+      az: 215,
+      mphase: 0.88,
+      stars: 1.15,
+      vol: 0.70,
+      atmo: 1.00,
+      cloud: 0.44,
+      cdens: 1.25,
+      cspeed: 1.0,
+      wind: 1.15,
+      wave: 0.65,
+      chop: 1.40,
+      foam: 2.20,
+      clarity: 0.10,
+      rays: 2.00,
+      cx: 0.00,
+      cy: 11.00,
+      cz: 40.00,
+      tx: 0.00,
+      ty: 2.50,
+      tz: 0.00,
+      dpr: 1.50,
+      tm: 'aces',
+      exp: 1.05,
+      fov: 55.0,
+      pano: 3,
+      buoyancy: 1.00,
+      scale: 1.00
+    };
 
-    function getInitialHash() {
-      if (window.location.hash && window.location.hash.length > 1) {
-        return window.location.hash;
+    function parseHashParams() {
+      const params = { ...DEFAULT_PARAMS };
+      const rawHash = window.location.hash ? window.location.hash.slice(1) : '';
+      if (!rawHash) return params;
+
+      const sp = new URLSearchParams(rawHash);
+      for (const [key, val] of sp.entries()) {
+        if (!(key in params)) continue;
+        if (typeof DEFAULT_PARAMS[key] === 'number') {
+          const num = parseFloat(val);
+          if (!Number.isNaN(num)) params[key] = num;
+        } else {
+          params[key] = val;
+        }
       }
-      return '#q=Auto&time=7.05&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=0.50&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=9.94&cy=4.77&cz=73.20&tx=1.45&ty=17.58&tz=4.61&dpr=2.50&tm=aces&exp=1.05&fov=55.0&pano=3';
+      return params;
     }
 
-    const activeHash = getInitialHash();
-    const baseOceanSrc = 'https://c51094377-crypto.github.io/Ocean/' + activeHash;
-    oceanFrame.src = baseOceanSrc;
-    document.getElementById('link-direct-ocean').href = baseOceanSrc;
+    const state = parseHashParams();
 
-    const state = {
-      gravity: 9.81,
-      mass: FIXED_SHIP_MASS_KG,
-      draftOffset: FIXED_DRAFT_OFFSET,
-      waterlineY: 0.0,
-      modelScale: 1.0,
-      modelName: 'DemoShip',
-      shipPos: new THREE.Vector3(0, 1.5, 0),
-      shipVel: new THREE.Vector3(0, 0, 0),
-      shipQuat: new THREE.Quaternion(),
-      shipAngVel: new THREE.Vector3(0, 0, 0),
-      halfExtents: new THREE.Vector3(1.4, 1.1, 4.2),
-      submergedRatio: 0,
-      lastGravityForce: 0,
-      lastBuoyancyForce: 0,
-      shipCameraControl: false
-    };
+    function syncHashToUrl() {
+      const sp = new URLSearchParams();
+      const keysInOrder = [
+        'q', 'time', 'az', 'mphase', 'stars', 'vol', 'atmo', 'cloud', 'cdens', 'cspeed',
+        'wind', 'wave', 'chop', 'foam', 'clarity', 'rays',
+        'cx', 'cy', 'cz', 'tx', 'ty', 'tz', 'dpr', 'tm', 'exp', 'fov', 'pano'
+      ];
+      for (const k of keysInOrder) {
+        const v = state[k];
+        if (typeof v === 'number') {
+          if (k === 'az' || k === 'pano') sp.set(k, String(Math.round(v)));
+          else if (k === 'fov') sp.set(k, v.toFixed(1));
+          else sp.set(k, v.toFixed(2));
+        } else {
+          sp.set(k, String(v));
+        }
+      }
+      history.replaceState(null, '', '#' + sp.toString());
+    }
 
     const toastEl = document.getElementById('toast');
     let toastTimer = null;
@@ -339,426 +486,645 @@
       toastEl.textContent = msg;
       toastEl.classList.add('show');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2300);
+      toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2200);
     }
+
+    // シーン・カメラ・レンダラー初期化
+    const container = document.getElementById('canvas-wrap');
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(
+      state.fov,
+      window.innerWidth / window.innerHeight,
+      0.2,
+      2400
+    );
+    camera.position.set(state.cx, state.cy, state.cz);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: true,
       powerPreference: 'high-performance'
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.5));
+    const maxDpr = Math.min(window.devicePixelRatio || 1, Math.max(1.0, state.dpr || 1.5));
+    renderer.setPixelRatio(maxDpr);
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setClearColor(0x000000, 0);
+    renderer.toneMapping = state.tm === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    renderer.toneMappingExposure = state.exp;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
-    shipWrap.appendChild(renderer.domElement);
-
-    const scene = new THREE.Scene();
-
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    scene.environmentIntensity = 0.65;
-
-    const camera = new THREE.PerspectiveCamera(
-      55.0,
-      window.innerWidth / window.innerHeight,
-      0.2,
-      2500
-    );
-    camera.position.set(9.94, 4.77, 73.20);
+    container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(state.tx, state.ty, state.tz);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.target.set(1.45, 17.58, 4.61);
-    controls.enabled = false;
+    controls.maxPolarAngle = Math.PI * 0.495;
     controls.update();
 
-    const keyLight = new THREE.DirectionalLight(0xfff1d6, 2.8);
-    keyLight.position.set(35, 55, 25);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(2048, 2048);
-    scene.add(keyLight);
+    // 空＆太陽光・環境光
+    const sunDir = new THREE.Vector3();
+    function updateSunAndSky() {
+      const timeNorm = ((state.time % 24) + 24) % 24;
+      const dayPhase = ((timeNorm - 6) / 24) * Math.PI * 2;
+      const elev = Math.sin(dayPhase);
+      const azRad = THREE.MathUtils.degToRad(state.az);
 
-    const hemiLight = new THREE.HemisphereLight(0x9bd0ff, 0x163852, 1.0);
+      const horiz = Math.cos(elev * 0.75);
+      sunDir.set(
+        Math.sin(azRad) * horiz,
+        Math.max(-0.25, elev * 0.85),
+        Math.cos(azRad) * horiz
+      ).normalize();
+
+      const daylight = THREE.MathUtils.clamp((elev + 0.22) / 0.65, 0, 1);
+      const sunsetFactor = Math.exp(-Math.pow((timeNorm - 16.5) / 2.2, 2));
+
+      const skyZenith = new THREE.Color().setRGB(
+        THREE.MathUtils.lerp(0.03, 0.14, daylight),
+        THREE.MathUtils.lerp(0.06, 0.42, daylight),
+        THREE.MathUtils.lerp(0.16, 0.82, daylight)
+      );
+      const skyHorizon = new THREE.Color().setRGB(
+        THREE.MathUtils.lerp(0.10, THREE.MathUtils.lerp(0.68, 0.96, sunsetFactor), daylight),
+        THREE.MathUtils.lerp(0.16, THREE.MathUtils.lerp(0.82, 0.56, sunsetFactor), daylight),
+        THREE.MathUtils.lerp(0.28, THREE.MathUtils.lerp(0.94, 0.36, sunsetFactor), daylight)
+      );
+
+      scene.background = skyHorizon.clone().lerp(skyZenith, 0.55);
+      scene.fog = new THREE.FogExp2(skyHorizon.getHex(), THREE.MathUtils.lerp(0.0022, 0.00095, state.clarity));
+
+      sunLight.position.copy(sunDir).multiplyScalar(140);
+      sunLight.color.setRGB(
+        1.0,
+        THREE.MathUtils.lerp(0.55, 0.97, daylight * (1.0 - sunsetFactor * 0.45)),
+        THREE.MathUtils.lerp(0.35, 0.88, daylight * (1.0 - sunsetFactor * 0.65))
+      );
+      sunLight.intensity = THREE.MathUtils.lerp(0.25, 3.2, daylight) * (0.65 + 0.35 * state.rays);
+
+      hemiLight.intensity = THREE.MathUtils.lerp(0.35, 1.25, daylight) * state.atmo;
+    }
+
+    const hemiLight = new THREE.HemisphereLight(0x88ccff, 0x0b2239, 1.0);
     scene.add(hemiLight);
 
-    // デモ船体生成
+    const sunLight = new THREE.DirectionalLight(0xffe4b5, 2.4);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = 320;
+    const d = 45;
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+    scene.add(sunLight);
+
+    // 決定的波浪高さ関数（CPU物理計算とGPUシェーダーで整合）
+    function getWaveHeight(x, z, t) {
+      const amp = Math.max(0.02, state.wave * (0.65 + 0.35 * state.wind));
+      const chop = Math.max(0.0, state.chop);
+      const speed = 1.15 + 0.35 * state.wind;
+      const phase = t * speed;
+
+      const w1 = Math.sin(x * 0.14 + z * 0.09 + phase) * 0.52;
+      const w2 = Math.cos(x * -0.11 + z * 0.19 + phase * 1.23) * 0.31;
+      const w3 = Math.sin(x * 0.27 - z * 0.23 + phase * 1.67) * 0.17 * (0.4 + 0.6 * chop);
+      const w4 = Math.cos(x * 0.53 + z * 0.47 - phase * 2.15) * 0.06 * chop;
+
+      return (w1 + w2 + w3 + w4) * amp;
+    }
+
+    // カスタム海洋シェーダー（波頂フォーム・スペキュラ・水深感）
+    const oceanGeo = new THREE.PlaneGeometry(1400, 1400, 260, 260);
+    oceanGeo.rotateX(-Math.PI / 2);
+
+    const oceanUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(0, 0.5, -0.8).normalize() },
+      uWaveAmp: { value: state.wave },
+      uWind: { value: state.wind },
+      uChop: { value: state.chop },
+      uFoam: { value: state.foam },
+      uClarity: { value: state.clarity },
+      uRays: { value: state.rays },
+      uDeepColor: { value: new THREE.Color(0x041c32) },
+      uShallowColor: { value: new THREE.Color(0x0e6b8a) },
+      uSkyColor: { value: new THREE.Color(0x7cc6fe) }
+    };
+
+    const oceanMat = new THREE.ShaderMaterial({
+      uniforms: oceanUniforms,
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uWaveAmp;
+        uniform float uWind;
+        uniform float uChop;
+
+        varying vec3 vWorldPos;
+        varying float vCrest;
+
+        float evalWave(vec2 p, float t) {
+          float amp = max(0.02, uWaveAmp * (0.65 + 0.35 * uWind));
+          float speed = 1.15 + 0.35 * uWind;
+          float ph = t * speed;
+
+          float w1 = sin(p.x * 0.14 + p.y * 0.09 + ph) * 0.52;
+          float w2 = cos(p.x * -0.11 + p.y * 0.19 + ph * 1.23) * 0.31;
+          float w3 = sin(p.x * 0.27 - p.y * 0.23 + ph * 1.67) * 0.17 * (0.4 + 0.6 * uChop);
+          float w4 = cos(p.x * 0.53 + p.y * 0.47 - ph * 2.15) * 0.06 * uChop;
+          return (w1 + w2 + w3 + w4) * amp;
+        }
+
+        void main() {
+          vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+          float h = evalWave(worldPosition.xz, uTime);
+          worldPosition.y += h;
+
+          // チョッピー横変位
+          float eps = 0.6;
+          float hx = evalWave(worldPosition.xz + vec2(eps, 0.0), uTime);
+          float hz = evalWave(worldPosition.xz + vec2(0.0, eps), uTime);
+          vec2 grad = vec2(hx - h, hz - h) / eps;
+          worldPosition.xz -= grad * clamp(uChop * 0.28, 0.0, 0.85);
+
+          vWorldPos = worldPosition.xyz;
+          vCrest = clamp((h / max(0.25, uWaveAmp * 1.2)) * 0.5 + 0.5, 0.0, 1.0);
+
+          gl_Position = projectionMatrix * viewMatrix * worldPosition;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform float uWaveAmp;
+        uniform float uWind;
+        uniform float uChop;
+        uniform float uFoam;
+        uniform float uClarity;
+        uniform float uRays;
+        uniform vec3 uDeepColor;
+        uniform vec3 uShallowColor;
+        uniform vec3 uSkyColor;
+
+        varying vec3 vWorldPos;
+        varying float vCrest;
+
+        float evalWave(vec2 p, float t) {
+          float amp = max(0.02, uWaveAmp * (0.65 + 0.35 * uWind));
+          float speed = 1.15 + 0.35 * uWind;
+          float ph = t * speed;
+
+          float w1 = sin(p.x * 0.14 + p.y * 0.09 + ph) * 0.52;
+          float w2 = cos(p.x * -0.11 + p.y * 0.19 + ph * 1.23) * 0.31;
+          float w3 = sin(p.x * 0.27 - p.y * 0.23 + ph * 1.67) * 0.17 * (0.4 + 0.6 * uChop);
+          float w4 = cos(p.x * 0.53 + p.y * 0.47 - ph * 2.15) * 0.06 * uChop;
+          return (w1 + w2 + w3 + w4) * amp;
+        }
+
+        void main() {
+          vec2 p = vWorldPos.xz;
+          float eps = 0.22;
+          float hC = evalWave(p, uTime);
+          float hX = evalWave(p + vec2(eps, 0.0), uTime);
+          float hZ = evalWave(p + vec2(0.0, eps), uTime);
+
+          // 微小リップル法線
+          float ripple = sin(p.x * 3.1 + p.y * 2.4 - uTime * 2.8) * 0.035 * (0.4 + uChop)
+                       + cos(p.x * -4.7 + p.y * 5.2 + uTime * 3.4) * 0.025 * (0.4 + uChop);
+
+          vec3 N = normalize(vec3(-(hX - hC) / eps + ripple, 1.0, -(hZ - hC) / eps - ripple));
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(uSunDir);
+
+          float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+          vec3 R = reflect(-V, N);
+          float spec = pow(max(dot(R, L), 0.0), 180.0) * (1.4 + 0.6 * uRays);
+
+          float crestFactor = smoothstep(0.55, 0.98, vCrest);
+          float steepness = clamp(length(N.xz) * 2.2, 0.0, 1.0);
+          float foamMask = clamp((crestFactor * 0.72 + steepness * 0.45) * (uFoam * 0.48), 0.0, 0.92);
+
+          vec3 waterBody = mix(uDeepColor, uShallowColor, clamp(uClarity * 0.8 + crestFactor * 0.35, 0.0, 1.0));
+          vec3 baseCol = mix(waterBody, uSkyColor, clamp(fresnel * 0.72, 0.0, 0.85));
+          baseCol += vec3(1.0, 0.94, 0.82) * spec;
+
+          vec3 foamCol = vec3(0.92, 0.97, 1.0);
+          vec3 finalCol = mix(baseCol, foamCol, foamMask);
+
+          // 距離フェード
+          float dist = length(cameraPosition.xz - p);
+          float fogFactor = 1.0 - exp(-pow(dist * mix(0.0022, 0.0009, uClarity), 2.0));
+          finalCol = mix(finalCol, uSkyColor * 0.82, clamp(fogFactor, 0.0, 1.0));
+
+          gl_FragColor = vec4(finalCol, 1.0);
+        }
+      `
+    });
+
+    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+    oceanMesh.receiveShadow = true;
+    scene.add(oceanMesh);
+
+    // 船体ルートとモデルコンテナ
+    const shipRoot = new THREE.Group();
+    shipRoot.position.set(0, 1.5, 0);
+    scene.add(shipRoot);
+
+    const modelHolder = new THREE.Group();
+    shipRoot.add(modelHolder);
+
+    // 内蔵デモ船モデル生成
     function createDemoShip() {
       const group = new THREE.Group();
-      group.name = 'DemoShip';
 
       const hullMat = new THREE.MeshStandardMaterial({
-        color: 0x8f1d24,
+        color: 0x1d3557,
         roughness: 0.45,
-        metalness: 0.15
+        metalness: 0.25
       });
       const deckMat = new THREE.MeshStandardMaterial({
-        color: 0x243447,
-        roughness: 0.55,
-        metalness: 0.2
-      });
-      const cabinMat = new THREE.MeshStandardMaterial({
-        color: 0xf1f5f9,
-        roughness: 0.3,
+        color: 0x8d5b4c,
+        roughness: 0.7,
         metalness: 0.1
       });
-      const accentMat = new THREE.MeshStandardMaterial({
-        color: 0xf59e0b,
+      const cabinMat = new THREE.MeshStandardMaterial({
+        color: 0xf1faee,
         roughness: 0.35,
-        metalness: 0.4
+        metalness: 0.15
+      });
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: 0xe63946,
+        roughness: 0.4,
+        metalness: 0.2
       });
 
-      const hullShape = new THREE.Shape();
-      hullShape.moveTo(-4.2, -0.4);
-      hullShape.lineTo(3.2, -0.4);
-      hullShape.quadraticCurveTo(4.6, 0.3, 4.9, 1.15);
-      hullShape.lineTo(-4.0, 1.15);
-      hullShape.quadraticCurveTo(-4.5, 0.4, -4.2, -0.4);
+      // 船体
+      const hullGeo = new THREE.BoxGeometry(2.6, 1.3, 8.6);
+      const hull = new THREE.Mesh(hullGeo, hullMat);
+      hull.position.set(0, 0.25, 0);
+      hull.castShadow = true;
+      hull.receiveShadow = true;
+      group.add(hull);
 
-      const extrudeGeo = new THREE.ExtrudeGeometry(hullShape, {
-        depth: 2.2,
-        bevelEnabled: true,
-        bevelThickness: 0.18,
-        bevelSize: 0.15,
-        bevelSegments: 3
-      });
-      extrudeGeo.rotateY(Math.PI / 2);
-      extrudeGeo.translate(-1.1, 0, 0);
+      // 船首くさび
+      const bowGeo = new THREE.ConeGeometry(1.85, 3.2, 4);
+      bowGeo.rotateY(Math.PI / 4);
+      bowGeo.rotateX(Math.PI / 2);
+      bowGeo.scale(1.0, 0.72, 1.0);
+      const bow = new THREE.Mesh(bowGeo, hullMat);
+      bow.position.set(0, 0.25, -5.6);
+      bow.castShadow = true;
+      group.add(bow);
 
-      const hullMesh = new THREE.Mesh(extrudeGeo, hullMat);
-      hullMesh.castShadow = true;
-      hullMesh.receiveShadow = true;
-      group.add(hullMesh);
+      // 甲板
+      const deckGeo = new THREE.BoxGeometry(2.36, 0.14, 8.2);
+      const deck = new THREE.Mesh(deckGeo, deckMat);
+      deck.position.set(0, 0.94, 0.1);
+      deck.receiveShadow = true;
+      group.add(deck);
 
-      const deckMesh = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.14, 7.6), deckMat);
-      deckMesh.position.set(0, 1.16, -0.2);
-      group.add(deckMesh);
+      // 操舵室・キャビン
+      const cabinGeo = new THREE.BoxGeometry(1.9, 1.25, 2.5);
+      const cabin = new THREE.Mesh(cabinGeo, cabinMat);
+      cabin.position.set(0, 1.6, 1.1);
+      cabin.castShadow = true;
+      group.add(cabin);
 
-      const cabinMesh = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.05, 2.2), cabinMat);
-      cabinMesh.position.set(0, 1.72, -1.1);
-      group.add(cabinMesh);
+      // ブリッジ屋根
+      const roofGeo = new THREE.BoxGeometry(2.15, 0.16, 2.8);
+      const roof = new THREE.Mesh(roofGeo, accentMat);
+      roof.position.set(0, 2.28, 1.1);
+      roof.castShadow = true;
+      group.add(roof);
 
-      const bridgeMesh = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.55, 1.1), cabinMat);
-      bridgeMesh.position.set(0, 2.48, -0.9);
-      group.add(bridgeMesh);
-
-      const mastMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 2.2, 10), accentMat);
-      mastMesh.position.set(0, 3.6, -0.9);
-      group.add(mastMesh);
-
-      group.traverse((obj) => {
-        if (obj.isMesh) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-        }
-      });
+      // マスト・煙突
+      const mastGeo = new THREE.CylinderGeometry(0.06, 0.09, 2.4, 12);
+      const mast = new THREE.Mesh(mastGeo, cabinMat);
+      mast.position.set(0, 3.4, 1.1);
+      group.add(mast);
 
       return group;
     }
 
-    const shipRoot = new THREE.Group();
-    const shipModelContainer = new THREE.Group();
-    shipRoot.add(shipModelContainer);
-    scene.add(shipRoot);
+    let shipHalfExtents = new THREE.Vector3(1.3, 1.2, 4.3);
 
-    let currentShipSize = new THREE.Vector3(2.8, 2.4, 8.4);
-
-    function fitAndMeasureShipModel(rawObject) {
-      rawObject.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(rawObject);
-      if (box.isEmpty()) {
-        return { size: new THREE.Vector3(2.8, 2.2, 8.4) };
+    function applyShipModel(obj3d) {
+      while (modelHolder.children.length > 0) {
+        modelHolder.remove(modelHolder.children[0]);
       }
-      const size = new THREE.Vector3();
+
+      // 標準サイズ（長さ約9m）に正規化
+      const rawBox = new THREE.Box3().setFromObject(obj3d);
+      const rawSize = new THREE.Vector3();
+      rawBox.getSize(rawSize);
+      const maxDim = Math.max(rawSize.x, rawSize.y, rawSize.z, 0.001);
+      const normFactor = 9.0 / maxDim;
+      obj3d.scale.multiplyScalar(normFactor);
+
+      // 底面中央をローカル原点(0,0,0)に揃える
+      const scaledBox = new THREE.Box3().setFromObject(obj3d);
       const center = new THREE.Vector3();
-      box.getSize(size);
-      box.getCenter(center);
+      scaledBox.getCenter(center);
+      obj3d.position.set(-center.x, -scaledBox.min.y, -center.z);
 
-      const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-      const targetLen = 8.4;
-      const normFactor = targetLen / maxDim;
-
-      rawObject.scale.multiplyScalar(normFactor);
-      rawObject.updateMatrixWorld(true);
-
-      const normBox = new THREE.Box3().setFromObject(rawObject);
-      const normCenter = new THREE.Vector3();
-      const normSize = new THREE.Vector3();
-      normBox.getCenter(normCenter);
-      normBox.getSize(normSize);
-
-      rawObject.position.x -= normCenter.x;
-      rawObject.position.z -= normCenter.z;
-      rawObject.position.y -= normBox.min.y + normSize.y * 0.35;
-
-      rawObject.traverse((child) => {
-        if (child.isMesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
-          if (child.material) {
-            child.material.needsUpdate = true;
-          }
+      obj3d.traverse((node) => {
+        if (node.isMesh) {
+          node.castShadow = true;
+          node.receiveShadow = true;
         }
       });
 
-      return { size: normSize };
-    }
+      modelHolder.add(obj3d);
+      modelHolder.scale.setScalar(state.scale);
 
-    function setShipObject(obj, name) {
-      while (shipModelContainer.children.length > 0) {
-        shipModelContainer.remove(shipModelContainer.children[0]);
-      }
-      shipModelContainer.add(obj);
-      const measured = fitAndMeasureShipModel(obj);
-      currentShipSize.copy(measured.size);
-      state.modelName = name;
-      document.getElementById('model-name-tag').textContent = name;
-      updateHalfExtents();
-    }
-
-    function updateHalfExtents() {
-      const s = state.modelScale;
-      state.halfExtents.set(
-        Math.max(0.5, currentShipSize.x * 0.5 * s),
-        Math.max(0.4, currentShipSize.y * 0.5 * s),
-        Math.max(0.8, currentShipSize.z * 0.5 * s)
+      const finalBox = new THREE.Box3().setFromObject(modelHolder);
+      const finalSize = new THREE.Vector3();
+      finalBox.getSize(finalSize);
+      shipHalfExtents.set(
+        Math.max(0.6, finalSize.x * 0.5),
+        Math.max(0.5, finalSize.y * 0.5),
+        Math.max(0.6, finalSize.z * 0.5)
       );
-      shipModelContainer.scale.setScalar(s);
     }
 
-    setShipObject(createDemoShip(), 'DemoShip');
+    applyShipModel(createDemoShip());
 
+    // GLB / GLTF ローダー
     const gltfLoader = new GLTFLoader();
-    function loadGlbFromFile(file) {
+    const modelStatusEl = document.getElementById('model-status');
+
+    function loadGlbFile(file) {
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = (ev) => {
-        const arrayBuffer = ev.target.result;
+      reader.onload = (e) => {
+        const arrayBuffer = e.target.result;
         gltfLoader.parse(
           arrayBuffer,
           '',
           (gltf) => {
-            const loadedScene = gltf.scene || (gltf.scenes && gltf.scenes[0]);
-            if (!loadedScene) {
-              showToast('GLB内にシーンが見つかりませんでした');
-              return;
-            }
-            const cleanName = file.name.replace(/\.(glb|gltf)$/i, '');
-            setShipObject(loadedScene, cleanName);
-            resetShipPose(2.4);
-            showToast(`GLB読込完了: ${file.name} (10t / 喫水0.35)`);
+            applyShipModel(gltf.scene);
+            shipPhysics.vy = 0;
+            shipPhysics.vx = 0;
+            shipPhysics.vz = 0;
+            shipPhysics.omegaX = 0;
+            shipPhysics.omegaY = 0;
+            shipPhysics.omegaZ = 0;
+            shipRoot.position.y += 1.2;
+            modelStatusEl.textContent = `モデル: ${file.name} (10.0t固定 / 喫水オフセット +0.35m)`;
+            showToast(`GLBモデルを読み込みました: ${file.name}`);
           },
           (err) => {
-            console.error('GLB parse error:', err);
-            showToast('GLB/GLTFの読み込みに失敗しました');
+            console.error(err);
+            showToast('GLBの読み込みに失敗しました');
           }
         );
       };
       reader.readAsArrayBuffer(file);
     }
 
-    function resetShipPose(dropHeight = 0.8) {
-      state.shipPos.set(0, state.waterlineY + dropHeight + state.draftOffset, 0);
-      state.shipVel.set(0, 0, 0);
-      state.shipQuat.identity();
-      state.shipAngVel.set(0, 0, 0);
-    }
+    // 10t固定・喫水オフセット0.35mの重力＆浮力物理状態
+    const shipPhysics = {
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      pitch: 0,
+      roll: 0,
+      yaw: 0,
+      omegaX: 0,
+      omegaY: 0,
+      omegaZ: 0
+    };
 
     const keys = new Set();
     window.addEventListener('keydown', (e) => keys.add(e.code));
     window.addEventListener('keyup', (e) => keys.delete(e.code));
 
-    function stepShipPhysics(dt) {
-      const g = state.gravity;
-      const mass = FIXED_SHIP_MASS_KG;
-      const draftOffset = FIXED_DRAFT_OFFSET;
-      const hx = state.halfExtents.x;
-      const hy = state.halfExtents.y;
-      const hz = state.halfExtents.z;
+    function stepShipPhysics(dt, simTime) {
+      const clampedDt = Math.min(dt, 0.033);
+      const subSteps = 3;
+      const h = clampedDt / subSteps;
 
-      const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(state.shipQuat);
-      const throttleInput = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
-                            (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-      const steerInput = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) -
-                         (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
-      const boostInput = keys.has('Space') ? 1 : 0;
+      // 操船入力（前後・旋回）
+      let throttle = 0;
+      let steer = 0;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) throttle += 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) throttle -= 1;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) steer += 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) steer -= 1;
 
-      const thrustForce = forward.clone().multiplyScalar(throttleInput * mass * 4.5);
-      const upliftBoost = new THREE.Vector3(0, boostInput * mass * g * 0.65, 0);
+      const forwardDir = new THREE.Vector3(
+        -Math.sin(shipPhysics.yaw),
+        0,
+        -Math.cos(shipPhysics.yaw)
+      );
 
-      const cols = 3;
-      const rows = 5;
-      let totalSubmergedFrac = 0;
-      let netBuoyancyY = 0;
-      let pitchTorque = 0;
-      let rollTorque = 0;
-      const sampleDepth = Math.max(0.6, hy * 1.35);
+      for (let s = 0; s < subSteps; s++) {
+        // 1. 重力（10,000 kg * 9.81 m/s^2 下向き）
+        const gravityForceY = -FIXED_SHIP_MASS_KG * GRAVITY;
 
-      for (let ix = 0; ix < cols; ix++) {
-        const lx = cols === 1 ? 0 : ((ix / (cols - 1)) * 2 - 1) * (hx * 0.85);
-        for (let iz = 0; iz < rows; iz++) {
-          const lz = rows === 1 ? 0 : ((iz / (rows - 1)) * 2 - 1) * (hz * 0.88);
-          const localPt = new THREE.Vector3(lx, -hy + draftOffset, lz);
-          const worldPt = localPt.clone().applyQuaternion(state.shipQuat).add(state.shipPos);
-          const immersion = THREE.MathUtils.clamp((state.waterlineY - worldPt.y) / sampleDepth + 0.5, 0, 1.25);
-          totalSubmergedFrac += immersion;
+        // 2. 船体底面基準＋固定喫水オフセット(0.35m)での多点浮力サンプリング
+        const cols = 3;
+        const rows = 5;
+        let totalBuoyancyY = 0;
+        let torquePitch = 0;
+        let torqueRoll = 0;
+        let submergedCount = 0;
 
-          const pointBuoyancy = immersion * ((mass * g) / (cols * rows)) * 1.45;
-          netBuoyancyY += pointBuoyancy;
-          pitchTorque += -lz * pointBuoyancy * 0.35;
-          rollTorque += lx * pointBuoyancy * 0.45;
+        const cosY = Math.cos(shipPhysics.yaw);
+        const sinY = Math.sin(shipPhysics.yaw);
+        const cosP = Math.cos(shipPhysics.pitch);
+        const sinP = Math.sin(shipPhysics.pitch);
+        const cosR = Math.cos(shipPhysics.roll);
+        const sinR = Math.sin(shipPhysics.roll);
+
+        const euler = new THREE.Euler(shipPhysics.pitch, shipPhysics.yaw, shipPhysics.roll, 'YXZ');
+        const totalSamples = cols * rows;
+        const perSampleMass = FIXED_SHIP_MASS_KG / totalSamples;
+
+        for (let ix = 0; ix < cols; ix++) {
+          const nx = cols > 1 ? (ix / (cols - 1)) * 2 - 1 : 0;
+          for (let iz = 0; iz < rows; iz++) {
+            const nz = rows > 1 ? (iz / (rows - 1)) * 2 - 1 : 0;
+
+            // 船底基準点に固定喫水オフセット +0.35m を適用
+            const localPt = new THREE.Vector3(
+              nx * shipHalfExtents.x * 0.85,
+              -FIXED_DRAFT_OFFSET,
+              nz * shipHalfExtents.z * 0.85
+            ).applyEuler(euler);
+
+            const wx = shipRoot.position.x + localPt.x;
+            const wy = shipRoot.position.y + localPt.y;
+            const wz = shipRoot.position.z + localPt.z;
+
+            const waterY = getWaveHeight(wx, wz, simTime);
+            const depth = waterY - wy;
+
+            if (depth > 0) {
+              submergedCount++;
+              const subRatio = THREE.MathUtils.clamp(depth / 0.85, 0.05, 1.5);
+              // 10t船体が安定浮遊するスケールで浮力計算
+              const fBuoy = perSampleMass * GRAVITY * 2.35 * subRatio * state.buoyancy;
+              totalBuoyancyY += fBuoy;
+
+              torquePitch += (localPt.z * fBuoy) * 0.00018;
+              torqueRoll += (-localPt.x * fBuoy) * 0.00018;
+            }
+          }
         }
+
+        // 推進力・横流れ抵抗・減衰
+        const thrustForce = throttle * 42000;
+        const fx = forwardDir.x * thrustForce - shipPhysics.vx * 3600;
+        const fz = forwardDir.z * thrustForce - shipPhysics.vz * 3600;
+        const fy = gravityForceY + totalBuoyancyY - shipPhysics.vy * (submergedCount > 0 ? 18500 : 120);
+
+        shipPhysics.vx += (fx / FIXED_SHIP_MASS_KG) * h;
+        shipPhysics.vy += (fy / FIXED_SHIP_MASS_KG) * h;
+        shipPhysics.vz += (fz / FIXED_SHIP_MASS_KG) * h;
+
+        shipRoot.position.x += shipPhysics.vx * h;
+        shipRoot.position.y += shipPhysics.vy * h;
+        shipRoot.position.z += shipPhysics.vz * h;
+
+        // 姿勢（ピッチ・ロール・ヨー）更新
+        const waterDamping = submergedCount > 0 ? 3.2 : 0.35;
+        shipPhysics.omegaX += (torquePitch - shipPhysics.pitch * 4.2 - shipPhysics.omegaX * waterDamping) * h;
+        shipPhysics.omegaZ += (torqueRoll - shipPhysics.roll * 4.6 - shipPhysics.omegaZ * waterDamping) * h;
+        shipPhysics.omegaY += (steer * 1.45 - shipPhysics.omegaY * 2.4) * h;
+
+        shipPhysics.pitch = THREE.MathUtils.clamp(shipPhysics.pitch + shipPhysics.omegaX * h, -0.45, 0.45);
+        shipPhysics.roll = THREE.MathUtils.clamp(shipPhysics.roll + shipPhysics.omegaZ * h, -0.55, 0.55);
+        shipPhysics.yaw += shipPhysics.omegaY * h;
+
+        shipRoot.rotation.set(shipPhysics.pitch, shipPhysics.yaw, shipPhysics.roll, 'YXZ');
       }
-
-      const avgSubmerged = totalSubmergedFrac / (cols * rows);
-      state.submergedRatio = avgSubmerged;
-
-      const gravityForceY = -mass * g;
-      state.lastGravityForce = gravityForceY;
-      state.lastBuoyancyForce = netBuoyancyY;
-
-      const waterFactor = THREE.MathUtils.clamp(avgSubmerged, 0.05, 1.2);
-      const linearDrag = waterFactor * 2.4 + 0.08;
-      const angularDrag = waterFactor * 3.8 + 0.15;
-
-      const totalForce = new THREE.Vector3(
-        thrustForce.x,
-        gravityForceY + netBuoyancyY + upliftBoost.y,
-        thrustForce.z
-      );
-
-      const accel = totalForce.divideScalar(mass);
-      accel.addScaledVector(state.shipVel, -linearDrag);
-
-      state.shipVel.addScaledVector(accel, dt);
-      state.shipPos.addScaledVector(state.shipVel, dt);
-
-      const inertia = mass * 12.0;
-      const angAccel = new THREE.Vector3(
-        pitchTorque / inertia,
-        steerInput * 1.55 * Math.max(0.25, waterFactor),
-        rollTorque / inertia
-      );
-      angAccel.addScaledVector(state.shipAngVel, -angularDrag);
-
-      state.shipAngVel.addScaledVector(angAccel, dt);
-
-      const deltaRot = new THREE.Quaternion().setFromEuler(
-        new THREE.Euler(
-          state.shipAngVel.x * dt,
-          state.shipAngVel.y * dt,
-          state.shipAngVel.z * dt,
-          'YXZ'
-        )
-      );
-      state.shipQuat.premultiply(deltaRot).normalize();
-
-      const euler = new THREE.Euler().setFromQuaternion(state.shipQuat, 'YXZ');
-      euler.x = THREE.MathUtils.clamp(euler.x, -0.55, 0.55);
-      euler.z = THREE.MathUtils.clamp(euler.z, -0.65, 0.65);
-      state.shipQuat.setFromEuler(euler);
-
-      shipRoot.position.copy(state.shipPos);
-      shipRoot.quaternion.copy(state.shipQuat);
     }
 
-    const rngGravity = document.getElementById('rng-gravity');
-    const valGravity = document.getElementById('val-gravity');
-    rngGravity.addEventListener('input', () => {
-      state.gravity = parseFloat(rngGravity.value);
-      valGravity.textContent = state.gravity.toFixed(2);
+    // UIコントロール配線
+    const bindSlider = (id, valId, key, digits = 2, onAfter = null) => {
+      const slider = document.getElementById(id);
+      const valEl = document.getElementById(valId);
+      slider.value = state[key];
+      valEl.textContent = Number(state[key]).toFixed(digits);
+
+      slider.addEventListener('input', () => {
+        const num = parseFloat(slider.value);
+        state[key] = num;
+        valEl.textContent = num.toFixed(digits);
+        if (onAfter) onAfter(num);
+        syncHashToUrl();
+      });
+    };
+
+    bindSlider('s-buoyancy', 'v-buoyancy', 'buoyancy', 2);
+    bindSlider('s-scale', 'v-scale', 'scale', 2, (v) => {
+      modelHolder.scale.setScalar(v);
+      const box = new THREE.Box3().setFromObject(modelHolder);
+      const sz = new THREE.Vector3();
+      box.getSize(sz);
+      shipHalfExtents.set(Math.max(0.6, sz.x * 0.5), Math.max(0.5, sz.y * 0.5), Math.max(0.6, sz.z * 0.5));
+    });
+    bindSlider('s-time', 'v-time', 'time', 2, () => updateSunAndSky());
+    bindSlider('s-az', 'v-az', 'az', 0, () => updateSunAndSky());
+    bindSlider('s-wind', 'v-wind', 'wind', 2);
+    bindSlider('s-wave', 'v-wave', 'wave', 2);
+    bindSlider('s-chop', 'v-chop', 'chop', 2);
+    bindSlider('s-foam', 'v-foam', 'foam', 2);
+    bindSlider('s-clarity', 'v-clarity', 'clarity', 2, () => updateSunAndSky());
+    bindSlider('s-rays', 'v-rays', 'rays', 2, () => updateSunAndSky());
+    bindSlider('s-exp', 'v-exp', 'exp', 2, (v) => {
+      renderer.toneMappingExposure = v;
+    });
+    bindSlider('s-fov', 'v-fov', 'fov', 1, (v) => {
+      camera.fov = v;
+      camera.updateProjectionMatrix();
     });
 
-    const rngWaterline = document.getElementById('rng-waterline');
-    const valWaterline = document.getElementById('val-waterline');
-    rngWaterline.addEventListener('input', () => {
-      state.waterlineY = parseFloat(rngWaterline.value);
-      valWaterline.textContent = state.waterlineY.toFixed(2);
-    });
-
-    const rngScale = document.getElementById('rng-scale');
-    const valScale = document.getElementById('val-scale');
-    rngScale.addEventListener('input', () => {
-      state.modelScale = parseFloat(rngScale.value);
-      valScale.textContent = state.modelScale.toFixed(2) + 'x';
-      updateHalfExtents();
-    });
-
-    document.getElementById('glb-input').addEventListener('change', (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (file) loadGlbFromFile(file);
-      e.target.value = '';
-    });
-
-    document.getElementById('btn-demo-ship').addEventListener('click', () => {
-      setShipObject(createDemoShip(), 'DemoShip');
-      resetShipPose(1.2);
-      showToast('デモ船体に切り替えました (10t / 喫水0.35)');
-    });
-
-    document.getElementById('btn-drop-ship').addEventListener('click', () => {
-      resetShipPose(7.5);
-      showToast('上空から落下させました（重力テスト）');
-    });
-
-    document.getElementById('btn-reset-ship').addEventListener('click', () => {
-      resetShipPose(0.5);
-      showToast('姿勢と位置をリセットしました');
-    });
-
-    document.getElementById('btn-impulse-up').addEventListener('click', () => {
-      state.shipVel.y += 4.2;
-      showToast('上向き衝撃を与えました');
-    });
-
-    document.getElementById('btn-impulse-roll').addEventListener('click', () => {
-      state.shipAngVel.z += 1.45;
-      state.shipAngVel.x += 0.45;
-      showToast('横揺れ衝撃を与えました');
-    });
-
-    const btnPointerMode = document.getElementById('btn-pointer-mode');
-    btnPointerMode.addEventListener('click', () => {
-      state.shipCameraControl = !state.shipCameraControl;
-      controls.enabled = state.shipCameraControl;
-      shipWrap.style.pointerEvents = state.shipCameraControl ? 'auto' : 'none';
-      btnPointerMode.classList.toggle('active-mode', state.shipCameraControl);
-      btnPointerMode.textContent = state.shipCameraControl
-        ? 'カメラ操作: 船側(3D)'
-        : 'カメラ操作: 海洋(iframe)';
-      showToast(
-        state.shipCameraControl
-          ? '3D船体レイヤーのカメラ操作を有効にしました'
-          : '背面のOceanエンジンへポインター操作を戻しました'
-      );
-    });
-
-    const panelEl = document.getElementById('panel');
-    document.getElementById('btn-toggle-panel').addEventListener('click', () => {
-      panelEl.classList.toggle('collapsed');
-    });
-
-    window.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      shipWrap.classList.add('drag-over');
-    });
-    window.addEventListener('dragleave', (e) => {
-      if (!e.relatedTarget) {
-        shipWrap.classList.remove('drag-over');
+    // ファイル選択＆ドラッグ＆ドロップ
+    const glbInput = document.getElementById('glb-input');
+    glbInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        loadGlbFile(e.target.files[0]);
+        glbInput.value = '';
       }
+    });
+
+    const dropOverlay = document.getElementById('drop-overlay');
+    let dragCounter = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragCounter++;
+      dropOverlay.classList.add('active');
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('dragleave', () => {
+      dragCounter = Math.max(0, dragCounter - 1);
+      if (dragCounter === 0) dropOverlay.classList.remove('active');
     });
     window.addEventListener('drop', (e) => {
       e.preventDefault();
-      shipWrap.classList.remove('drag-over');
-      const files = e.dataTransfer && e.dataTransfer.files;
-      if (files && files.length > 0) {
-        loadGlbFromFile(files[0]);
+      dragCounter = 0;
+      dropOverlay.classList.remove('active');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) loadGlbFile(file);
+    });
+
+    // アクションボタン
+    document.getElementById('btn-demo-ship').addEventListener('click', () => {
+      applyShipModel(createDemoShip());
+      modelStatusEl.textContent = 'モデル: 内蔵デモ船 (10.0t固定 / 喫水オフセット +0.35m)';
+      showToast('内蔵デモ船に切り替えました');
+    });
+
+    document.getElementById('btn-drop').addEventListener('click', () => {
+      shipRoot.position.y += 4.5;
+      shipPhysics.vy = 0;
+      showToast('高度+4.5mから10t重力落下テストを実行');
+    });
+
+    document.getElementById('btn-impulse').addEventListener('click', () => {
+      shipPhysics.vy += 2.2;
+      shipPhysics.omegaX += 0.35;
+      shipPhysics.omegaZ += 0.45;
+      showToast('波浪衝撃を与えました');
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', () => {
+      shipRoot.position.set(0, 1.2, 0);
+      shipPhysics.vx = 0;
+      shipPhysics.vy = 0;
+      shipPhysics.vz = 0;
+      shipPhysics.pitch = 0;
+      shipPhysics.roll = 0;
+      shipPhysics.yaw = 0;
+      shipPhysics.omegaX = 0;
+      shipPhysics.omegaY = 0;
+      shipPhysics.omegaZ = 0;
+      controls.target.set(0, 1.5, 0);
+      camera.position.set(state.cx, state.cy, state.cz);
+      showToast('船体とカメラをリセットしました');
+    });
+
+    document.getElementById('btn-copy-url').addEventListener('click', async () => {
+      state.cx = camera.position.x;
+      state.cy = camera.position.y;
+      state.cz = camera.position.z;
+      state.tx = controls.target.x;
+      state.ty = controls.target.y;
+      state.tz = controls.target.z;
+      syncHashToUrl();
+      try {
+        await navigator.clipboard.writeText(window.location.href);
+        showToast('シーンURLをクリップボードにコピーしました');
+      } catch {
+        showToast('URLハッシュを更新しました');
       }
+    });
+
+    const panelEl = document.getElementById('control-panel');
+    document.getElementById('btn-toggle-ui').addEventListener('click', () => {
+      panelEl.classList.toggle('hidden');
     });
 
     window.addEventListener('resize', () => {
@@ -767,36 +1133,41 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    resetShipPose(0.8);
+    updateSunAndSky();
+    syncHashToUrl();
 
-    const telemetryBox = document.getElementById('telemetry-box');
+    const telemetryEl = document.getElementById('telemetry');
     const clock = new THREE.Clock();
-    let simClock = 0;
-    let lastTelemetryUpdate = 0;
+    let elapsedSim = 0;
 
     function animate() {
       requestAnimationFrame(animate);
+      const dt = clock.getDelta();
+      elapsedSim += dt;
 
-      const dt = Math.min(clock.getDelta(), 0.033);
-      simClock += dt;
+      stepShipPhysics(dt, elapsedSim);
 
-      stepShipPhysics(dt);
-      if (controls.enabled) {
-        controls.update();
-      }
+      // 海面を船体周辺へ追従させて無限海洋感を維持
+      oceanMesh.position.x = Math.floor(shipRoot.position.x / 20) * 20;
+      oceanMesh.position.z = Math.floor(shipRoot.position.z / 20) * 20;
+
+      oceanUniforms.uTime.value = elapsedSim;
+      oceanUniforms.uSunDir.value.copy(sunDir);
+      oceanUniforms.uWaveAmp.value = state.wave;
+      oceanUniforms.uWind.value = state.wind;
+      oceanUniforms.uChop.value = state.chop;
+      oceanUniforms.uFoam.value = state.foam;
+      oceanUniforms.uClarity.value = state.clarity;
+      oceanUniforms.uRays.value = state.rays;
+      oceanUniforms.uSkyColor.value.copy(scene.background);
+
+      controls.update();
       renderer.render(scene, camera);
 
-      if (simClock - lastTelemetryUpdate > 0.1) {
-        lastTelemetryUpdate = simClock;
-        const speedKnots = (state.shipVel.length() * 1.94384).toFixed(1);
-        const gravKN = (Math.abs(state.lastGravityForce) / 1000).toFixed(1);
-        const buoyKN = (Math.abs(state.lastBuoyancyForce) / 1000).toFixed(1);
-        telemetryBox.innerHTML =
-          `POS : (${state.shipPos.x.toFixed(2)}, ${state.shipPos.y.toFixed(2)}, ${state.shipPos.z.toFixed(2)})<br>` +
-          `SUB : ${(state.submergedRatio * 100).toFixed(0)}% | MASS: 10.00 t (固定)<br>` +
-          `DRAFT: 0.35 (固定) | SPD: ${speedKnots} kt<br>` +
-          `GRAV: ${gravKN} kN | BUOY: ${buoyKN} kN`;
-      }
+      const pitchDeg = THREE.MathUtils.radToDeg(shipPhysics.pitch).toFixed(1);
+      const rollDeg = THREE.MathUtils.radToDeg(shipPhysics.roll).toFixed(1);
+      telemetryEl.textContent =
+        `Mass: 10.0t | DraftOff: +0.35m | Y: ${shipRoot.position.y.toFixed(2)}m | Vy: ${shipPhysics.vy.toFixed(2)}m/s | P/R: ${pitchDeg}° / ${rollDeg}°`;
     }
 
     animate();
