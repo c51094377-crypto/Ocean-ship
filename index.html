@@ -30,6 +30,20 @@
       z-index: 1;
       pointer-events: none; /* 必要に応じて操作を切り替え */
     }
+    /* GLBファイル選択ボタン */
+    #glb-picker {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 2;
+      padding: 8px 12px;
+      background: rgba(15, 23, 42, 0.85);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 6px;
+      font-size: 13px;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
@@ -38,6 +52,7 @@
     src="https://c51094377-crypto.github.io/Ocean/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=-20.72&cy=10.63&cz=34.30&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
     allow="autoplay; fullscreen"
   ></iframe>
+  <input id="glb-picker" type="file" accept=".glb,model/gltf-binary" />
   <canvas id="glb-canvas"></canvas>
 
   <script type="importmap">
@@ -79,16 +94,38 @@
     // ここに表示したい .glb ファイルのパスまたはURLを指定
     const glbUrl = './model.glb';
     const loader = new GLTFLoader();
-    loader.load(
-      glbUrl,
-      (gltf) => {
-        scene.add(gltf.scene);
-      },
-      undefined,
-      (err) => {
-        console.error('GLB読み込みエラー:', err);
+    let currentModel = null;
+    let currentObjectUrl = null;
+
+    function loadGlbFromUrl(url) {
+      loader.load(
+        url,
+        (gltf) => {
+          if (currentModel) {
+            scene.remove(currentModel);
+          }
+          currentModel = gltf.scene;
+          scene.add(currentModel);
+        },
+        undefined,
+        (err) => {
+          console.error('GLB読み込みエラー:', err);
+        }
+      );
+    }
+
+    loadGlbFromUrl(glbUrl);
+
+    const picker = document.getElementById('glb-picker');
+    picker.addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      if (currentObjectUrl) {
+        URL.revokeObjectURL(currentObjectUrl);
       }
-    );
+      currentObjectUrl = URL.createObjectURL(file);
+      loadGlbFromUrl(currentObjectUrl);
+    });
 
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
