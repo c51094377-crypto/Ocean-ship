@@ -194,9 +194,14 @@
     const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.7);
     scene.add(hemiLight);
 
-    const grid = new THREE.GridHelper(20, 20, 0x38bdf8, 0x1e293b);
+    // ワールド座標空間の基準グループ（モデルとグリッドを同じワールド座標系に配置）
+    const worldRoot = new THREE.Group();
+    worldRoot.position.set(worldCfg.tx, 0, worldCfg.tz);
+    scene.add(worldRoot);
+
+    const grid = new THREE.GridHelper(100, 100, 0x38bdf8, 0x1e293b);
     grid.visible = false;
-    scene.add(grid);
+    worldRoot.add(grid);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -207,7 +212,7 @@
       try {
         const baseUrl = WORLD_URL.split('#')[0];
         const hashIndex = WORLD_URL.indexOf('#');
-        const params = new URLSearchParams(hashIndex >= 0 ? WORLD_URL.slice(hashIndex + 1) : '');
+        const params = new URLSearchParams(hashIndex >= 0 ? urlStr.slice(hashIndex + 1) : '');
         params.set('cx', camera.position.x.toFixed(2));
         params.set('cy', camera.position.y.toFixed(2));
         params.set('cz', camera.position.z.toFixed(2));
@@ -243,31 +248,16 @@
       worldIframe.src = WORLD_URL;
     }
 
-    function fitCameraToObject(object) {
+    function placeModelInWorld(object) {
+      // GLBが持つワールド座標・スケール・回転をそのまま活かしつつ、ワールド基準点に配置
+      object.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(object);
-      if (box.isEmpty()) return;
-
-      const size = box.getSize(new THREE.Vector3());
-      const center = box.getCenter(new THREE.Vector3());
-
-      object.position.x -= center.x;
-      object.position.y -= box.min.y;
-      object.position.z -= center.z;
-
-      const updatedBox = new THREE.Box3().setFromObject(object);
-      const updatedSize = updatedBox.getSize(new THREE.Vector3());
-      const updatedCenter = updatedBox.getCenter(new THREE.Vector3());
-
-      const maxDim = Math.max(updatedSize.x, updatedSize.y, updatedSize.z) || 1;
-      const fov = THREE.MathUtils.degToRad(camera.fov);
-      const distance = (maxDim / 2) / Math.tan(fov / 2) * 1.6;
-
-      camera.position.set(
-        updatedCenter.x + distance * 0.7,
-        updatedCenter.y + Math.max(distance * 0.45, worldCfg.cy * 0.25),
-        updatedCenter.z + distance * 0.9
-      );
-      controls.target.copy(updatedCenter);
+      if (!box.isEmpty()) {
+        // 海面（y = 0）を基準に、モデルの底面が海面付近に来るようワールドYを合わせる
+        object.position.y -= box.min.y;
+      }
+      worldRoot.add(object);
+      controls.target.set(worldCfg.tx, worldCfg.ty, worldCfg.tz);
       controls.update();
       syncWorldEngineHash();
     }
@@ -275,7 +265,7 @@
     function clearCurrentModel() {
       mixer = null;
       if (currentModel) {
-        scene.remove(currentModel);
+        worldRoot.remove(currentModel);
         currentModel.traverse((child) => {
           if (child.isMesh) {
             child.geometry?.dispose();
@@ -301,8 +291,7 @@
         (gltf) => {
           clearCurrentModel();
           currentModel = gltf.scene;
-          scene.add(currentModel);
-          fitCameraToObject(currentModel);
+          placeModelInWorld(currentModel);
 
           if (gltf.animations && gltf.animations.length > 0) {
             mixer = new THREE.AnimationMixer(currentModel);
@@ -336,11 +325,7 @@
     });
 
     resetBtn.addEventListener('click', () => {
-      if (currentModel) {
-        fitCameraToObject(currentModel);
-      } else {
-        applyInitialWorldCamera();
-      }
+      applyInitialWorldCamera();
     });
 
     gridBtn.addEventListener('click', () => {
