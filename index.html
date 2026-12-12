@@ -98,6 +98,7 @@
     src="https://c51094377-crypto.github.io/Ocean/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
     title="Ocean World Map"
     allow="autoplay; fullscreen"
+    style="display: none;"
   ></iframe>
 
   <div id="toolbar">
@@ -143,7 +144,14 @@
         exp: num('exp', 1.05),
         fov: num('fov', 55.0),
         time: num('time', 16.2),
-        az: num('az', 215.0)
+        az: num('az', 215.0),
+        wind: num('wind', 1.15),
+        wdir: num('wdir', 35.0),
+        wave: num('wave', 1.0),
+        chop: num('chop', 1.4),
+        foam: num('foam', 1.2),
+        cloud: num('cloud', 0.44),
+        atmo: num('atmo', 1.0)
       };
     }
 
@@ -170,7 +178,7 @@
       antialias: true,
       alpha: true
     });
-    renderer.setClearColor(0x000000, 0);
+    renderer.setClearColor(0x0a1628, 1);
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -193,6 +201,84 @@
 
     const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.7);
     scene.add(hemiLight);
+
+    // ワールドマップ用の空ドームと動的海面（URLパラメータを反映）
+    const skyGeo = new THREE.SphereGeometry(900, 32, 24);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uTopColor: { value: new THREE.Color(0x13294b) },
+        uHorizonColor: { value: new THREE.Color(0xd97742) },
+        uBottomColor: { value: new THREE.Color(0x091322) },
+        uCloudiness: { value: worldCfg.cloud },
+        uAtmo: { value: worldCfg.atmo }
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uTopColor;
+        uniform vec3 uHorizonColor;
+        uniform vec3 uBottomColor;
+        uniform float uCloudiness;
+        uniform float uAtmo;
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 d = normalize(vWorldPos);
+          float h = clamp(d.y, -1.0, 1.0);
+          vec3 col = h >= 0.0
+            ? mix(uHorizonColor, uTopColor, pow(h, 0.55))
+            : mix(uHorizonColor, uBottomColor, pow(-h, 0.4));
+          float band = exp(-abs(h) * 7.0) * uCloudiness * 0.35;
+          col = mix(col, vec3(1.0, 0.85, 0.7), clamp(band * uAtmo, 0.0, 0.6));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+    const skyDome = new THREE.Mesh(skyGeo, skyMat);
+    scene.add(skyDome);
+
+    const oceanGeo = new THREE.PlaneGeometry(1600, 1600, 180, 180);
+    oceanGeo.rotateX(-Math.PI / 2);
+    const oceanBasePos = oceanGeo.attributes.position.array.slice();
+    const oceanMat = new THREE.MeshStandardMaterial({
+      color: 0x0c3547,
+      roughness: 0.22,
+      metalness: 0.72,
+      flatShading: false
+    });
+    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+    scene.add(oceanMesh);
+
+    const windRad = THREE.MathUtils.degToRad(worldCfg.wdir);
+    const windDirX = Math.sin(windRad);
+    const windDirZ = Math.cos(windRad);
+
+    function updateOcean(elapsed) {
+      const posAttr = oceanGeo.attributes.position;
+      const arr = posAttr.array;
+      const speed = elapsed * (0.9 + worldCfg.wind * 0.5);
+      const amp = 0.45 * worldCfg.wave;
+      const chopScale = 0.08 * worldCfg.chop;
+      for (let i = 0; i < arr.length; i += 3) {
+        const bx = oceanBasePos[i];
+        const bz = oceanBasePos[i + 2];
+        const along = bx * windDirX + bz * windDirZ;
+        const cross = -bx * windDirZ + bz * windDirX;
+        const w1 = Math.sin(along * 0.07 + speed * 1.4);
+        const w2 = Math.cos(cross * chopScale + along * 0.13 - speed * 1.9);
+        const w3 = Math.sin((bx + bz) * 0.21 + speed * 2.5) * 0.35 * worldCfg.foam;
+        arr[i + 1] = (w1 + w2 * 0.65 + w3) * amp;
+      }
+      posAttr.needsUpdate = true;
+      oceanGeo.computeVertexNormals();
+    }
 
     const grid = new THREE.GridHelper(20, 20, 0x38bdf8, 0x1e293b);
     grid.visible = false;
@@ -329,6 +415,8 @@
     function animate() {
       requestAnimationFrame(animate);
       const delta = clock.getDelta();
+      const elapsed = clock.elapsedTime;
+      updateOcean(elapsed);
       if (mixer) mixer.update(delta);
       controls.update();
       renderer.render(scene, camera);
