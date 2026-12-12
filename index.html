@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GLB Viewer</title>
+  <title>GLB Viewer - Ocean World</title>
   <script type="importmap">
     {
       "imports": {
@@ -20,11 +20,31 @@
     }
     body {
       font-family: system-ui, -apple-system, sans-serif;
-      background: #14171d;
+      background: #0b1320;
       color: #f1f5f9;
       overflow: hidden;
       width: 100vw;
       height: 100vh;
+    }
+    #world-iframe {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      z-index: 1;
+      pointer-events: auto;
+    }
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 2;
+      pointer-events: none;
+    }
+    #canvas-wrap canvas {
+      pointer-events: auto;
     }
     #toolbar {
       position: fixed;
@@ -36,9 +56,9 @@
       align-items: center;
       gap: 10px;
       padding: 10px 14px;
-      background: rgba(20, 23, 29, 0.85);
+      background: rgba(15, 23, 42, 0.78);
       backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 10px;
     }
     label.btn {
@@ -59,24 +79,27 @@
     }
     select, button {
       padding: 6px 10px;
-      background: #1e2430;
+      background: rgba(30, 41, 59, 0.9);
       color: #f1f5f9;
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      border: 1px solid rgba(255, 255, 255, 0.18);
       border-radius: 6px;
       font-size: 13px;
       cursor: pointer;
     }
     #status {
       font-size: 12px;
-      color: #94a3b8;
-    }
-    #canvas-wrap {
-      width: 100%;
-      height: 100%;
+      color: #cbd5e1;
     }
   </style>
 </head>
 <body>
+  <iframe
+    id="world-iframe"
+    src="https://c51094377-crypto.github.io/Ocean/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
+    title="Ocean World Map"
+    allow="autoplay; fullscreen"
+  ></iframe>
+
   <div id="toolbar">
     <label class="btn" for="glb-input">GLBを選択</label>
     <input id="glb-input" type="file" accept=".glb,model/gltf-binary" />
@@ -88,7 +111,8 @@
     </select>
 
     <button id="reset-btn" type="button">視点リセット</button>
-    <span id="status">モデルを選択してください（ドラッグで回転・ホイールで拡大縮小）</span>
+    <button id="grid-btn" type="button">グリッド表示切替</button>
+    <span id="status">海洋ワールド適用中：GLBを選択してください</span>
   </div>
 
   <div id="canvas-wrap"></div>
@@ -99,49 +123,99 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
+    const WORLD_URL =
+      'https://c51094377-crypto.github.io/Ocean/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
+
+    function parseHashParams(urlStr) {
+      const hashIndex = urlStr.indexOf('#');
+      const params = new URLSearchParams(hashIndex >= 0 ? urlStr.slice(hashIndex + 1) : '');
+      const num = (key, fallback) => {
+        const v = parseFloat(params.get(key));
+        return Number.isFinite(v) ? v : fallback;
+      };
+      return {
+        cx: num('cx', 0.0),
+        cy: num('cy', 11.0),
+        cz: num('cz', 40.0),
+        tx: num('tx', 0.0),
+        ty: num('ty', 2.5),
+        tz: num('tz', 0.0),
+        exp: num('exp', 1.05),
+        fov: num('fov', 55.0),
+        time: num('time', 16.2),
+        az: num('az', 215.0)
+      };
+    }
+
+    const worldCfg = parseHashParams(WORLD_URL);
+
     const container = document.getElementById('canvas-wrap');
     const fileInput = document.getElementById('glb-input');
     const presetSelect = document.getElementById('preset-select');
     const resetBtn = document.getElementById('reset-btn');
+    const gridBtn = document.getElementById('grid-btn');
     const statusEl = document.getElementById('status');
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x14171d);
 
     const camera = new THREE.PerspectiveCamera(
-      45,
+      worldCfg.fov,
       container.clientWidth / container.clientHeight,
       0.01,
-      1000
+      2000
     );
-    camera.position.set(2, 2, 3);
+    camera.position.set(worldCfg.cx, worldCfg.cy, worldCfg.cz);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true
+    });
+    renderer.setClearColor(0x000000, 0);
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMappingExposure = worldCfg.exp;
     container.appendChild(renderer.domElement);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
-    dirLight.position.set(5, 10, 7.5);
+    // 夕方（time=16.20, az=215）に合わせた方向光と環境光
+    const sunAzRad = THREE.MathUtils.degToRad(worldCfg.az);
+    const dirLight = new THREE.DirectionalLight(0xffd6a5, 1.8);
+    dirLight.position.set(
+      Math.sin(sunAzRad) * 25,
+      14,
+      Math.cos(sunAzRad) * 25
+    );
     scene.add(dirLight);
 
-    const grid = new THREE.GridHelper(10, 10, 0x334155, 0x1e293b);
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.7);
+    scene.add(hemiLight);
+
+    const grid = new THREE.GridHelper(20, 20, 0x38bdf8, 0x1e293b);
+    grid.visible = false;
     scene.add(grid);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.target.set(worldCfg.tx, worldCfg.ty, worldCfg.tz);
+    controls.update();
 
     const loader = new GLTFLoader();
     let currentModel = null;
     let currentObjectUrl = null;
     let mixer = null;
     const clock = new THREE.Clock();
+
+    function applyInitialWorldCamera() {
+      camera.fov = worldCfg.fov;
+      camera.updateProjectionMatrix();
+      camera.position.set(worldCfg.cx, worldCfg.cy, worldCfg.cz);
+      controls.target.set(worldCfg.tx, worldCfg.ty, worldCfg.tz);
+      controls.update();
+    }
 
     function fitCameraToObject(object) {
       const box = new THREE.Box3().setFromObject(object);
@@ -150,7 +224,6 @@
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
 
-      // 底面をグリッド（y = 0）付近に合わせる
       object.position.x -= center.x;
       object.position.y -= box.min.y;
       object.position.z -= center.z;
@@ -165,7 +238,7 @@
 
       camera.position.set(
         updatedCenter.x + distance * 0.7,
-        updatedCenter.y + distance * 0.45,
+        updatedCenter.y + Math.max(distance * 0.45, worldCfg.cy * 0.25),
         updatedCenter.z + distance * 0.9
       );
       controls.target.copy(updatedCenter);
@@ -239,10 +312,12 @@
       if (currentModel) {
         fitCameraToObject(currentModel);
       } else {
-        camera.position.set(2, 2, 3);
-        controls.target.set(0, 0, 0);
-        controls.update();
+        applyInitialWorldCamera();
       }
+    });
+
+    gridBtn.addEventListener('click', () => {
+      grid.visible = !grid.visible;
     });
 
     window.addEventListener('resize', () => {
