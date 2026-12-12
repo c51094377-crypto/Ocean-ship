@@ -2,176 +2,259 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <title>GLB World Map Simulation</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GLB Viewer</title>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+      }
+    }
+  </script>
   <style>
-    html, body {
+    * {
+      box-sizing: border-box;
       margin: 0;
       padding: 0;
-      width: 100%;
-      height: 100%;
+    }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #14171d;
+      color: #f1f5f9;
       overflow: hidden;
-      background: #0b1320;
+      width: 100vw;
+      height: 100vh;
     }
-    /* ワールドマップ（シミュレーション環境） */
-    #ocean-frame {
+    #toolbar {
       position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      border: 0;
-      z-index: 0;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      background: rgba(20, 23, 29, 0.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px;
     }
-    /* ワールド空間上のGLB表示キャンバス */
-    #glb-canvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 1;
-      pointer-events: none;
+    label.btn {
+      display: inline-block;
+      padding: 6px 12px;
+      background: #2563eb;
+      color: #fff;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
     }
-    /* GLBファイル選択ボタン */
-    #glb-picker {
-      position: fixed;
-      top: 12px;
-      left: 12px;
-      z-index: 2;
-      padding: 8px 12px;
-      background: rgba(15, 23, 42, 0.85);
-      color: #ffffff;
-      border: 1px solid rgba(255, 255, 255, 0.25);
+    label.btn:hover {
+      background: #1d4ed8;
+    }
+    input[type="file"] {
+      display: none;
+    }
+    select, button {
+      padding: 6px 10px;
+      background: #1e2430;
+      color: #f1f5f9;
+      border: 1px solid rgba(255, 255, 255, 0.16);
       border-radius: 6px;
       font-size: 13px;
       cursor: pointer;
     }
+    #status {
+      font-size: 12px;
+      color: #94a3b8;
+    }
+    #canvas-wrap {
+      width: 100%;
+      height: 100%;
+    }
   </style>
 </head>
 <body>
-  <iframe
-    id="ocean-frame"
-    src="https://c51094377-crypto.github.io/Ocean/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=-20.72&cy=10.63&cz=34.30&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-    allow="autoplay; fullscreen"
-  ></iframe>
-  <input id="glb-picker" type="file" accept=".glb,model/gltf-binary" />
-  <canvas id="glb-canvas"></canvas>
+  <div id="toolbar">
+    <label class="btn" for="glb-input">GLBを選択</label>
+    <input id="glb-input" type="file" accept=".glb,model/gltf-binary" />
 
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
-      }
-    }
-  </script>
+    <select id="preset-select" title="リポジトリ内のモデルを選択">
+      <option value="">-- リポジトリ内GLB --</option>
+      <!-- GitHub上に配置したGLBがある場合は下記のように追加 -->
+      <!-- <option value="./models/sample.glb">sample.glb</option> -->
+    </select>
+
+    <button id="reset-btn" type="button">視点リセット</button>
+    <span id="status">モデルを選択してください（ドラッグで回転・ホイールで拡大縮小）</span>
+  </div>
+
+  <div id="canvas-wrap"></div>
+
   <script type="module">
     import * as THREE from 'three';
-    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-    const canvas = document.getElementById('glb-canvas');
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    const container = document.getElementById('canvas-wrap');
+    const fileInput = document.getElementById('glb-input');
+    const presetSelect = document.getElementById('preset-select');
+    const resetBtn = document.getElementById('reset-btn');
+    const statusEl = document.getElementById('status');
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1000);
-    camera.position.set(-20.72, 10.63, 34.30);
+    scene.background = new THREE.Color(0x14171d);
 
-    const controls = new OrbitControls(camera, canvas);
-    controls.target.set(0, 2.5, 0);
-    controls.update();
+    const camera = new THREE.PerspectiveCamera(
+      45,
+      container.clientWidth / container.clientHeight,
+      0.01,
+      1000
+    );
+    camera.position.set(2, 2, 3);
 
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.2);
-    scene.add(hemiLight);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    container.appendChild(renderer.domElement);
 
-    const dirLight = new THREE.DirectionalLight(0xfff1d6, 2.0);
-    dirLight.position.set(20, 25, 15);
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    dirLight.position.set(5, 10, 7.5);
     scene.add(dirLight);
 
-    // ワールドマップの座標系・パラメータ（y=0を基準面としてワールド空間に配置）
-    const worldMap = {
-      seaLevel: 0.0,
-      time: 16.20,
-      wind: 1.15,
-      wdir: 35,
-      wave: 1.00,
-      chop: 1.40,
-      target: new THREE.Vector3(0.00, 2.50, 0.00)
-    };
+    const grid = new THREE.GridHelper(10, 10, 0x334155, 0x1e293b);
+    scene.add(grid);
 
-    const worldRoot = new THREE.Group();
-    worldRoot.name = 'WorldMapGroup';
-    scene.add(worldRoot);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
 
     const loader = new GLTFLoader();
-    let worldModel = null;
+    let currentModel = null;
     let currentObjectUrl = null;
+    let mixer = null;
+    const clock = new THREE.Clock();
 
-    function placeGlbInWorldMap(url) {
+    function fitCameraToObject(object) {
+      const box = new THREE.Box3().setFromObject(object);
+      if (box.isEmpty()) return;
+
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+
+      // 底面をグリッド（y = 0）付近に合わせる
+      object.position.x -= center.x;
+      object.position.y -= box.min.y;
+      object.position.z -= center.z;
+
+      const updatedBox = new THREE.Box3().setFromObject(object);
+      const updatedSize = updatedBox.getSize(new THREE.Vector3());
+      const updatedCenter = updatedBox.getCenter(new THREE.Vector3());
+
+      const maxDim = Math.max(updatedSize.x, updatedSize.y, updatedSize.z) || 1;
+      const fov = THREE.MathUtils.degToRad(camera.fov);
+      const distance = (maxDim / 2) / Math.tan(fov / 2) * 1.6;
+
+      camera.position.set(
+        updatedCenter.x + distance * 0.7,
+        updatedCenter.y + distance * 0.45,
+        updatedCenter.z + distance * 0.9
+      );
+      controls.target.copy(updatedCenter);
+      controls.update();
+    }
+
+    function clearCurrentModel() {
+      mixer = null;
+      if (currentModel) {
+        scene.remove(currentModel);
+        currentModel.traverse((child) => {
+          if (child.isMesh) {
+            child.geometry?.dispose();
+            if (Array.isArray(child.material)) {
+              child.material.forEach((m) => m?.dispose());
+            } else {
+              child.material?.dispose();
+            }
+          }
+        });
+        currentModel = null;
+      }
+      if (currentObjectUrl) {
+        URL.revokeObjectURL(currentObjectUrl);
+        currentObjectUrl = null;
+      }
+    }
+
+    function loadGlbFromUrl(url, labelText) {
+      statusEl.textContent = `読み込み中: ${labelText}...`;
       loader.load(
         url,
         (gltf) => {
-          if (worldModel) {
-            worldRoot.remove(worldModel);
+          clearCurrentModel();
+          currentModel = gltf.scene;
+          scene.add(currentModel);
+          fitCameraToObject(currentModel);
+
+          if (gltf.animations && gltf.animations.length > 0) {
+            mixer = new THREE.AnimationMixer(currentModel);
+            gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
           }
-          worldModel = gltf.scene;
-          worldModel.position.set(worldMap.target.x, worldMap.seaLevel, worldMap.target.z);
-          worldRoot.add(worldModel);
+
+          statusEl.textContent = `表示中: ${labelText}`;
         },
         undefined,
         (err) => {
-          console.error('GLB読み込みエラー:', err);
+          console.error(err);
+          statusEl.textContent = `読み込みエラー: ${labelText}`;
         }
       );
     }
 
-    const picker = document.getElementById('glb-picker');
-    picker.addEventListener('change', (event) => {
-      const file = event.target.files && event.target.files[0];
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
       if (!file) return;
-      if (currentObjectUrl) {
-        URL.revokeObjectURL(currentObjectUrl);
-      }
+      presetSelect.value = '';
+      clearCurrentModel();
       currentObjectUrl = URL.createObjectURL(file);
-      placeGlbInWorldMap(currentObjectUrl);
+      loadGlbFromUrl(currentObjectUrl, file.name);
+      e.target.value = '';
     });
 
-    function updateWorldMapSimulation(elapsedSec) {
-      if (!worldModel) return;
-      const rad = (worldMap.wdir * Math.PI) / 180;
-      const dirX = Math.sin(rad);
-      const dirZ = Math.cos(rad);
-      const waveFreq = 0.35 * worldMap.chop;
-      const waveAmp = 0.35 * worldMap.wave * worldMap.wind;
-      const phase = elapsedSec * (1.2 + worldMap.wind * 0.4);
+    presetSelect.addEventListener('change', (e) => {
+      const url = e.target.value;
+      if (!url) return;
+      loadGlbFromUrl(url, e.target.options[e.target.selectedIndex].text);
+    });
 
-      const surfaceY =
-        worldMap.seaLevel +
-        Math.sin(phase + worldModel.position.x * waveFreq * dirX + worldModel.position.z * waveFreq * dirZ) * waveAmp;
-
-      const pitch =
-        Math.cos(phase + worldModel.position.z * waveFreq) * 0.04 * worldMap.wave * worldMap.chop;
-      const roll =
-        Math.sin(phase + worldModel.position.x * waveFreq) * 0.04 * worldMap.wave * worldMap.chop;
-
-      worldModel.position.y = surfaceY;
-      worldModel.rotation.x = pitch;
-      worldModel.rotation.z = roll;
-    }
+    resetBtn.addEventListener('click', () => {
+      if (currentModel) {
+        fitCameraToObject(currentModel);
+      } else {
+        camera.position.set(2, 2, 3);
+        controls.target.set(0, 0, 0);
+        controls.update();
+      }
+    });
 
     window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.aspect = container.clientWidth / container.clientHeight;
       camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setSize(container.clientWidth, container.clientHeight);
     });
 
-    const clock = new THREE.Clock();
     function animate() {
       requestAnimationFrame(animate);
-      const elapsed = clock.getElapsedTime();
-      updateWorldMapSimulation(elapsed);
+      const delta = clock.getDelta();
+      if (mixer) mixer.update(delta);
       controls.update();
       renderer.render(scene, camera);
     }
