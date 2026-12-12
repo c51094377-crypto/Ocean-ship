@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <title>GLB Viewer with Ocean Map Embed</title>
+  <title>GLB World Map Simulation</title>
   <style>
     html, body {
       margin: 0;
@@ -12,7 +12,7 @@
       overflow: hidden;
       background: #0b1320;
     }
-    /* 指定されたURLを埋め込むマップフレーム */
+    /* ワールドマップ（シミュレーション環境） */
     #ocean-frame {
       position: fixed;
       inset: 0;
@@ -21,14 +21,14 @@
       border: 0;
       z-index: 0;
     }
-    /* GLB表示用のWebGLキャンバス */
+    /* ワールド空間上のGLB表示キャンバス */
     #glb-canvas {
       position: fixed;
       inset: 0;
       width: 100%;
       height: 100%;
       z-index: 1;
-      pointer-events: none; /* 必要に応じて操作を切り替え */
+      pointer-events: none;
     }
     /* GLBファイル選択ボタン */
     #glb-picker {
@@ -83,7 +83,6 @@
     controls.target.set(0, 2.5, 0);
     controls.update();
 
-    // GLBモデル上の光の当たり方を整えるライト
     const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.2);
     scene.add(hemiLight);
 
@@ -91,21 +90,35 @@
     dirLight.position.set(20, 25, 15);
     scene.add(dirLight);
 
-    // ここに表示したい .glb ファイルのパスまたはURLを指定
-    const glbUrl = './model.glb';
+    // ワールドマップの座標系・パラメータ（y=0を基準面としてワールド空間に配置）
+    const worldMap = {
+      seaLevel: 0.0,
+      time: 16.20,
+      wind: 1.15,
+      wdir: 35,
+      wave: 1.00,
+      chop: 1.40,
+      target: new THREE.Vector3(0.00, 2.50, 0.00)
+    };
+
+    const worldRoot = new THREE.Group();
+    worldRoot.name = 'WorldMapGroup';
+    scene.add(worldRoot);
+
     const loader = new GLTFLoader();
-    let currentModel = null;
+    let worldModel = null;
     let currentObjectUrl = null;
 
-    function loadGlbFromUrl(url) {
+    function placeGlbInWorldMap(url) {
       loader.load(
         url,
         (gltf) => {
-          if (currentModel) {
-            scene.remove(currentModel);
+          if (worldModel) {
+            worldRoot.remove(worldModel);
           }
-          currentModel = gltf.scene;
-          scene.add(currentModel);
+          worldModel = gltf.scene;
+          worldModel.position.set(worldMap.target.x, worldMap.seaLevel, worldMap.target.z);
+          worldRoot.add(worldModel);
         },
         undefined,
         (err) => {
@@ -113,8 +126,6 @@
         }
       );
     }
-
-    loadGlbFromUrl(glbUrl);
 
     const picker = document.getElementById('glb-picker');
     picker.addEventListener('change', (event) => {
@@ -124,8 +135,31 @@
         URL.revokeObjectURL(currentObjectUrl);
       }
       currentObjectUrl = URL.createObjectURL(file);
-      loadGlbFromUrl(currentObjectUrl);
+      placeGlbInWorldMap(currentObjectUrl);
     });
+
+    function updateWorldMapSimulation(elapsedSec) {
+      if (!worldModel) return;
+      const rad = (worldMap.wdir * Math.PI) / 180;
+      const dirX = Math.sin(rad);
+      const dirZ = Math.cos(rad);
+      const waveFreq = 0.35 * worldMap.chop;
+      const waveAmp = 0.35 * worldMap.wave * worldMap.wind;
+      const phase = elapsedSec * (1.2 + worldMap.wind * 0.4);
+
+      const surfaceY =
+        worldMap.seaLevel +
+        Math.sin(phase + worldModel.position.x * waveFreq * dirX + worldModel.position.z * waveFreq * dirZ) * waveAmp;
+
+      const pitch =
+        Math.cos(phase + worldModel.position.z * waveFreq) * 0.04 * worldMap.wave * worldMap.chop;
+      const roll =
+        Math.sin(phase + worldModel.position.x * waveFreq) * 0.04 * worldMap.wave * worldMap.chop;
+
+      worldModel.position.y = surfaceY;
+      worldModel.rotation.x = pitch;
+      worldModel.rotation.z = roll;
+    }
 
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -133,8 +167,11 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
+    const clock = new THREE.Clock();
     function animate() {
       requestAnimationFrame(animate);
+      const elapsed = clock.getElapsedTime();
+      updateWorldMapSimulation(elapsed);
       controls.update();
       renderer.render(scene, camera);
     }
