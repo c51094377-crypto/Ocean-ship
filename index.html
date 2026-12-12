@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GLB Viewer - Ocean World</title>
+  <title>Ocean GLB Loader</title>
   <script type="importmap">
     {
       "imports": {
@@ -13,309 +13,100 @@
     }
   </script>
   <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
-    body {
-      font-family: system-ui, -apple-system, sans-serif;
-      background: #0b1320;
-      color: #f1f5f9;
-      overflow: hidden;
-      width: 100vw;
-      height: 100vh;
-    }
-    #world-iframe {
-      position: fixed;
-      inset: 0;
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+    #ocean-app {
       width: 100%;
       height: 100%;
-      border: 0;
-      z-index: 1;
-      pointer-events: none;
+      border: none;
+      display: block;
     }
-    #canvas-wrap {
+    #ui {
       position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 2;
-      pointer-events: auto;
-    }
-    #canvas-wrap canvas {
-      pointer-events: auto;
-    }
-    #toolbar {
-      position: fixed;
-      top: 16px;
-      left: 16px;
-      z-index: 10;
+      top: 12px;
+      left: 12px;
+      z-index: 9999;
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 10px;
-      padding: 10px 14px;
-      background: rgba(15, 23, 42, 0.78);
-      backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.14);
-      border-radius: 10px;
+      gap: 8px;
+      padding: 8px 12px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 8px;
+      color: #fff;
+      font-family: system-ui, sans-serif;
+      font-size: 13px;
     }
     label.btn {
-      display: inline-block;
       padding: 6px 12px;
       background: #2563eb;
       color: #fff;
       border-radius: 6px;
-      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
     }
-    label.btn:hover {
-      background: #1d4ed8;
-    }
-    input[type="file"] {
-      display: none;
-    }
-    select, button {
-      padding: 6px 10px;
-      background: rgba(30, 41, 59, 0.9);
-      color: #f1f5f9;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      border-radius: 6px;
-      font-size: 13px;
-      cursor: pointer;
-    }
-    #status {
-      font-size: 12px;
-      color: #cbd5e1;
-    }
+    input[type="file"] { display: none; }
+    #msg { color: #cbd5e1; font-size: 12px; }
   </style>
 </head>
 <body>
-  <iframe
-    id="world-iframe"
-    src="https://c51094377-crypto.github.io/Ocean/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-    title="Ocean World Map"
-    allow="autoplay; fullscreen"
-  ></iframe>
-
-  <div id="toolbar">
-    <label class="btn" for="glb-input">GLBを選択</label>
-    <input id="glb-input" type="file" accept=".glb,model/gltf-binary" />
-
-    <select id="preset-select" title="リポジトリ内のモデルを選択">
-      <option value="">-- リポジトリ内GLB --</option>
-      <!-- GitHub上に配置したGLBがある場合は下記のように追加 -->
-      <!-- <option value="./models/sample.glb">sample.glb</option> -->
-    </select>
-
-    <button id="reset-btn" type="button">視点リセット</button>
-    <button id="grid-btn" type="button">グリッド表示切替</button>
-    <span id="status">海洋ワールド適用中：GLBを選択してください</span>
+  <div id="ui">
+    <label class="btn" for="glb-file">GLBを選択</label>
+    <input id="glb-file" type="file" accept=".glb,model/gltf-binary" />
+    <span id="msg"></span>
   </div>
 
-  <div id="canvas-wrap"></div>
+  <iframe
+    id="ocean-app"
+    src="https://c51094377-crypto.github.io/Ocean/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.50&rays=1.25&wake=1.25&wkeep=1.00&cx=133.28&cy=-8.70&cz=127.48&tx=4.88&ty=-20.44&tz=-46.89&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
+    allow="fullscreen"
+  ></iframe>
 
   <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-    const WORLD_URL =
-      'https://c51094377-crypto.github.io/Ocean/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.00&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
-
-    function parseHashParams(urlStr) {
-      const hashIndex = urlStr.indexOf('#');
-      const params = new URLSearchParams(hashIndex >= 0 ? urlStr.slice(hashIndex + 1) : '');
-      const num = (key, fallback) => {
-        const v = parseFloat(params.get(key));
-        return Number.isFinite(v) ? v : fallback;
-      };
-      return {
-        cx: num('cx', 0.0),
-        cy: num('cy', 11.0),
-        cz: num('cz', 40.0),
-        tx: num('tx', 0.0),
-        ty: num('ty', 2.5),
-        tz: num('tz', 0.0),
-        exp: num('exp', 1.05),
-        fov: num('fov', 55.0),
-        time: num('time', 16.2),
-        az: num('az', 215.0)
-      };
-    }
-
-    const worldCfg = parseHashParams(WORLD_URL);
-
-    const container = document.getElementById('canvas-wrap');
-    const fileInput = document.getElementById('glb-input');
-    const presetSelect = document.getElementById('preset-select');
-    const resetBtn = document.getElementById('reset-btn');
-    const gridBtn = document.getElementById('grid-btn');
-    const statusEl = document.getElementById('status');
-
-    const scene = new THREE.Scene();
-
-    const camera = new THREE.PerspectiveCamera(
-      worldCfg.fov,
-      container.clientWidth / container.clientHeight,
-      0.01,
-      2000
-    );
-    camera.position.set(worldCfg.cx, worldCfg.cy, worldCfg.cz);
-
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: true
-    });
-    renderer.setClearColor(0x000000, 0);
-    renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = worldCfg.exp;
-    container.appendChild(renderer.domElement);
-
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-
-    const sunAzRad = THREE.MathUtils.degToRad(worldCfg.az);
-    const dirLight = new THREE.DirectionalLight(0xffd6a5, 1.8);
-    dirLight.position.set(
-      Math.sin(sunAzRad) * 25,
-      14,
-      Math.cos(sunAzRad) * 25
-    );
-    scene.add(dirLight);
-
-    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.7);
-    scene.add(hemiLight);
-
-    const worldMapGroup = new THREE.Group();
-    worldMapGroup.position.set(worldCfg.tx, 0, worldCfg.tz);
-    scene.add(worldMapGroup);
-
-    const grid = new THREE.GridHelper(100, 100, 0x38bdf8, 0x1e293b);
-    grid.visible = false;
-    worldMapGroup.add(grid);
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.enableRotate = true;
-    controls.enablePan = true;
-    controls.enableZoom = true;
-    controls.target.set(worldCfg.tx, worldCfg.ty, worldCfg.tz);
-    controls.update();
-
+    const frame = document.getElementById('ocean-app');
+    const fileInput = document.getElementById('glb-file');
+    const msg = document.getElementById('msg');
     const loader = new GLTFLoader();
-    let currentModel = null;
-    let currentObjectUrl = null;
-    let mixer = null;
-    const clock = new THREE.Clock();
-
-    function applyInitialWorldCamera() {
-      camera.fov = worldCfg.fov;
-      camera.updateProjectionMatrix();
-      camera.position.set(worldCfg.cx, worldCfg.cy, worldCfg.cz);
-      controls.target.set(worldCfg.tx, worldCfg.ty, worldCfg.tz);
-      controls.update();
-    }
-
-    function placeModelOnWorldMap(object) {
-      object.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(object);
-      if (!box.isEmpty()) {
-        object.position.y -= box.min.y;
-      }
-      worldMapGroup.add(object);
-    }
-
-    function clearCurrentModel() {
-      mixer = null;
-      if (currentModel) {
-        worldMapGroup.remove(currentModel);
-        currentModel.traverse((child) => {
-          if (child.isMesh) {
-            child.geometry?.dispose();
-            if (Array.isArray(child.material)) {
-              child.material.forEach((m) => m?.dispose());
-            } else {
-              child.material?.dispose();
-            }
-          }
-        });
-        currentModel = null;
-      }
-      if (currentObjectUrl) {
-        URL.revokeObjectURL(currentObjectUrl);
-        currentObjectUrl = null;
-      }
-    }
-
-    function loadGlbFromUrl(url, labelText) {
-      statusEl.textContent = `読み込み中: ${labelText}...`;
-      loader.load(
-        url,
-        (gltf) => {
-          clearCurrentModel();
-          currentModel = gltf.scene;
-          placeModelOnWorldMap(currentModel);
-
-          if (gltf.animations && gltf.animations.length > 0) {
-            mixer = new THREE.AnimationMixer(currentModel);
-            gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
-          }
-
-          statusEl.textContent = `表示中: ${labelText}`;
-        },
-        undefined,
-        (err) => {
-          console.error(err);
-          statusEl.textContent = `読み込みエラー: ${labelText}`;
-        }
-      );
-    }
 
     fileInput.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      presetSelect.value = '';
-      clearCurrentModel();
-      currentObjectUrl = URL.createObjectURL(file);
-      loadGlbFromUrl(currentObjectUrl, file.name);
-      e.target.value = '';
-    });
 
-    presetSelect.addEventListener('change', (e) => {
-      const url = e.target.value;
-      if (!url) return;
-      loadGlbFromUrl(url, e.target.options[e.target.selectedIndex].text);
-    });
+      const blobUrl = URL.createObjectURL(file);
+      msg.textContent = `${file.name} を読み込み中...`;
 
-    resetBtn.addEventListener('click', () => {
-      applyInitialWorldCamera();
-    });
+      // 1. 同じGitHubアカウント(c51094377-crypto.github.io)配下に置いた場合：
+      //    Ocean側の window に公開されている scene / loader / API へ直接渡す
+      try {
+        const win = frame.contentWindow;
+        if (win) {
+          // Ocean側がグローバルに scene を持っている場合はそこへ直接追加
+          const targetScene = win.scene || win.app?.scene || win.world?.scene;
+          if (targetScene) {
+            loader.load(blobUrl, (gltf) => {
+              targetScene.add(gltf.scene);
+              msg.textContent = `追加完了: ${file.name}`;
+            });
+            return;
+          }
+          // postMessage で GLB の Blob URL / ArrayBuffer を通知
+          file.arrayBuffer().then((buf) => {
+            win.postMessage({ type: 'LOAD_GLB', name: file.name, buffer: buf }, '*', [buf]);
+            msg.textContent = `送信完了: ${file.name}`;
+          });
+          return;
+        }
+      } catch (_) {
+        // 別オリジンの場合は postMessage フォールバック
+      }
 
-    gridBtn.addEventListener('click', () => {
-      grid.visible = !grid.visible;
+      file.arrayBuffer().then((buf) => {
+        frame.contentWindow?.postMessage({ type: 'LOAD_GLB', name: file.name, buffer: buf }, '*', [buf]);
+        msg.textContent = `送信: ${file.name}`;
+      });
     });
-
-    window.addEventListener('resize', () => {
-      camera.aspect = container.clientWidth / container.clientHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(container.clientWidth, container.clientHeight);
-    });
-
-    function animate() {
-      requestAnimationFrame(animate);
-      const delta = clock.getDelta();
-      if (mixer) mixer.update(delta);
-      controls.update();
-      renderer.render(scene, camera);
-    }
-    animate();
   </script>
 </body>
 </html>
