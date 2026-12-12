@@ -33,7 +33,7 @@
       height: 100%;
       border: 0;
       z-index: 1;
-      pointer-events: auto;
+      pointer-events: none;
     }
     #canvas-wrap {
       position: fixed;
@@ -41,7 +41,7 @@
       width: 100%;
       height: 100%;
       z-index: 2;
-      pointer-events: none;
+      pointer-events: auto;
     }
     #canvas-wrap canvas {
       pointer-events: auto;
@@ -150,7 +150,6 @@
     const worldCfg = parseHashParams(WORLD_URL);
 
     const container = document.getElementById('canvas-wrap');
-    const worldIframe = document.getElementById('world-iframe');
     const fileInput = document.getElementById('glb-input');
     const presetSelect = document.getElementById('preset-select');
     const resetBtn = document.getElementById('reset-btn');
@@ -194,44 +193,23 @@
     const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.7);
     scene.add(hemiLight);
 
-    // ワールド座標空間の基準グループ（モデルとグリッドを同じワールド座標系に配置）
-    const worldRoot = new THREE.Group();
-    worldRoot.position.set(worldCfg.tx, 0, worldCfg.tz);
-    scene.add(worldRoot);
+    // ワールドマップ空間のルート（指定されたワールド注視点・座標系に固定）
+    const worldMapGroup = new THREE.Group();
+    worldMapGroup.position.set(worldCfg.tx, 0, worldCfg.tz);
+    scene.add(worldMapGroup);
 
     const grid = new THREE.GridHelper(100, 100, 0x38bdf8, 0x1e293b);
     grid.visible = false;
-    worldRoot.add(grid);
+    worldMapGroup.add(grid);
 
+    // カメラがワールド空間を自由に見回し・移動・ズームする設定（モデルは回転させない）
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.enableRotate = true;
+    controls.enablePan = true;
+    controls.enableZoom = true;
     controls.target.set(worldCfg.tx, worldCfg.ty, worldCfg.tz);
     controls.update();
-
-    function syncWorldEngineHash() {
-      try {
-        const baseUrl = WORLD_URL.split('#')[0];
-        const hashIndex = WORLD_URL.indexOf('#');
-        const params = new URLSearchParams(hashIndex >= 0 ? urlStr.slice(hashIndex + 1) : '');
-        params.set('cx', camera.position.x.toFixed(2));
-        params.set('cy', camera.position.y.toFixed(2));
-        params.set('cz', camera.position.z.toFixed(2));
-        params.set('tx', controls.target.x.toFixed(2));
-        params.set('ty', controls.target.y.toFixed(2));
-        params.set('tz', controls.target.z.toFixed(2));
-        params.set('fov', camera.fov.toFixed(1));
-        const nextSrc = `${baseUrl}#${params.toString()}`;
-        if (worldIframe.src !== nextSrc) {
-          worldIframe.src = nextSrc;
-        }
-      } catch (_) {}
-    }
-
-    let syncTimer = null;
-    controls.addEventListener('change', () => {
-      clearTimeout(syncTimer);
-      syncTimer = setTimeout(syncWorldEngineHash, 180);
-    });
 
     const loader = new GLTFLoader();
     let currentModel = null;
@@ -245,27 +223,22 @@
       camera.position.set(worldCfg.cx, worldCfg.cy, worldCfg.cz);
       controls.target.set(worldCfg.tx, worldCfg.ty, worldCfg.tz);
       controls.update();
-      worldIframe.src = WORLD_URL;
     }
 
-    function placeModelInWorld(object) {
-      // GLBが持つワールド座標・スケール・回転をそのまま活かしつつ、ワールド基準点に配置
+    function placeModelOnWorldMap(object) {
+      // ワールドマップ座標系（worldMapGroup）上にそのまま配置（モデル自体は回転させない）
       object.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(object);
       if (!box.isEmpty()) {
-        // 海面（y = 0）を基準に、モデルの底面が海面付近に来るようワールドYを合わせる
         object.position.y -= box.min.y;
       }
-      worldRoot.add(object);
-      controls.target.set(worldCfg.tx, worldCfg.ty, worldCfg.tz);
-      controls.update();
-      syncWorldEngineHash();
+      worldMapGroup.add(object);
     }
 
     function clearCurrentModel() {
       mixer = null;
       if (currentModel) {
-        worldRoot.remove(currentModel);
+        worldMapGroup.remove(currentModel);
         currentModel.traverse((child) => {
           if (child.isMesh) {
             child.geometry?.dispose();
@@ -291,7 +264,7 @@
         (gltf) => {
           clearCurrentModel();
           currentModel = gltf.scene;
-          placeModelInWorld(currentModel);
+          placeModelOnWorldMap(currentModel);
 
           if (gltf.animations && gltf.animations.length > 0) {
             mixer = new THREE.AnimationMixer(currentModel);
