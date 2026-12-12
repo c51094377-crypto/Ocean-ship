@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Photorealistic WebGL Ocean Shader</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #020813;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+    #ui-overlay {
+      position: fixed;
+      bottom: 16px;
+      left: 16px;
+      color: rgba(255, 255, 255, 0.75);
+      font-size: 12px;
+      pointer-events: none;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+      line-height: 1.5;
+    }
+    .lil-gui {
+      --background-color: rgba(10, 18, 30, 0.78);
+      --widget-color: rgba(255, 255, 255, 0.14);
+      --focus-color: #38bdf8;
+      --hover-color: rgba(56, 189, 248, 0.3);
+      backdrop-filter: blur(8px);
+    }
+  </style>
+</head>
+<body>
+  <div id="ui-overlay">
+    <strong>PHOTOREALISTIC OCEAN SHADER</strong><br />
+    左ドラッグ: 視点回転 / 右ドラッグ: 移動 / ホイール: ズーム
+  </div>
+
+  <!-- Three.js & lil-gui (CDN経由・ビルド不要でGitHub Pages動作) -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "lil-gui": "https://cdn.jsdelivr.net/npm/lil-gui@0.20.0/dist/lil-gui.esm.min.js"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import GUI from 'lil-gui';
+
+    // ==========================================
+    // 1. シーン・カメラ・レンダラー初期化
+    // ==========================================
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(
+      55,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      4000
+    );
+    camera.position.set(0, 14, 48);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance'
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.05;
+    controls.maxPolarAngle = Math.PI * 0.495; // 海面下に潜りすぎないよう制限
+    controls.minDistance = 3.0;
+    controls.maxDistance = 350.0;
+    controls.target.set(0, 1.5, 0);
+
+    // ==========================================
+    // 2. シェーダー用ユニフォーム定義
+    // ==========================================
+    const params = {
+      sunElevation: 16.0,    // 太陽の高度 (度)
+      sunAzimuth: 215.0,     // 太陽の方位角 (度)
+      windSpeed: 1.15,       // 風速・波のスピード
+      waveHeight: 1.0,       // 波の高さスケール
+      choppiness: 1.35,      // 波頭の尖り具合
+      foamIntensity: 1.0,    // 白波の強さ
+      waterClarity: 0.65,    // 海水の透明度・散乱具合
+      wireframe: false
+    };
+
+    const uniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: new THREE.Vector3() },
+      uWindSpeed: { value: params.windSpeed },
+      uWaveHeight: { value: params.waveHeight },
+      uChoppiness: { value: params.choppiness },
+      uFoamIntensity: { value: params.foamIntensity },
+      uWaterClarity: { value: params.waterClarity },
+      uDeepColor: { value: new THREE.Color(0x011222) },
+      uShallowColor: { value: new THREE.Color(0x064c5e) },
+      uScatterColor: { value: new THREE.Color(0x138a8a) }
+    };
+
+    function updateSunDirection() {
+      const phi = THREE.MathUtils.degToRad(90 - params.sunElevation);
+      const theta = THREE.MathUtils.degToRad(params.sunAzimuth);
+      uniforms.uSunDir.value.setFromSphericalCoords(1, phi, theta).normalize();
+    }
+    updateSunDirection();
+
+    // ==========================================
+    // 3. 共通GLSL関数（大気散乱・ノイズ・波物理）
+    // ==========================================
+    const commonGLSL = /* glsl */ `
+      // 大気・空の色を太陽方向と視線方向から計算
+      vec3 computeSkyColor(vec3 rayDir, vec3 sunDir) {
+        float sunAmount = max(dot(rayDir, sunDir), 0.0);
+        float horizon = clamp(1.0 - max(rayDir.y, 0.0), 0.0, 1.0);
+        float sunHeight = clamp(sunDir.y, -0.2, 1.0);
+
+        // 昼・夕暮れ・夜の色遷移
+        float dayFactor = smoothstep(-0.05, 0.35, sunHeight);
+        float sunsetFactor = smoothstep(-0.1, 0.08, sunHeight) * (1.0 - smoothstep(0.08, 0.45, sunHeight));
+
+        vec3 zenithDay = vec3(0.09, 0.32, 0.68);
+        vec3 horizonDay = vec3(0.55, 0.78, 0.94);
+
+        vec3 zenithSunset = vec3(0.12, 0.16, 0.38);
+        vec3 horizonSunset = vec3(0.95, 0.45, 0.18);
+
+        vec3 zenithNight = vec3(0.01, 0.02, 0.05);
+        vec3 horizonNight = vec3(0.03, 0.06, 0.12);
+
+        vec3 zenith = mix(zenithNight, zenithDay, dayFactor);
+        zenith = mix(zenith, zenithSunset, sunsetFactor * 0.85);
+
+        vec3 skyHorizon = mix(horizonNight, horizonDay, dayFactor);
+        skyHorizon = mix(skyHorizon, horizonSunset, sunsetFactor);
+
+        vec3 sky = mix(zenith, skyHorizon, pow(horizon, 2.6));
+
+        // 太陽のミー散乱（大気中の光の滲み）
+        vec3 sunGlowColor = mix(vec3(1.0, 0.45, 0.15), vec3(1.0, 0.95, 0.85), smoothstep(0.0, 0.3, sunHeight));
+        sky += sunGlowColor * pow(sunAmount, 12.0) * 0.35 * smoothstep(-0.15, 0.05, sunHeight);
+        sky += sunGlowColor * pow(sunAmount, 180.0) * 1.4 * smoothstep(-0.08, 0.02, sunHeight);
+
+        return sky;
+      }
+
+      // 太陽ディスクの描画
+      vec3 computeSunDisc(vec3 rayDir, vec3 sunDir) {
+        float sunAmount = max(dot(rayDir, sunDir), 0.0);
+        float sunHeight = smoothstep(-0.04, 0.03, sunDir.y);
+        vec3 sunCol = mix(vec3(1.0, 0.35, 0.1), vec3(1.0, 0.96, 0.88), smoothstep(0.0, 0.25, sunDir.y));
+        float disc = smoothstep(0.9993, 0.99985, sunAmount);
+        return sunCol * disc * 18.0 * sunHeight;
+      }
+    `;
+
+    // ==========================================
+    // 4. スカイドーム（背景空シェーダー）
+    // ==========================================
+    const skyGeo = new THREE.SphereGeometry(2500, 48, 32);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uSunDir: uniforms.uSunDir
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uSunDir;
+        varying vec3 vWorldDir;
+        ${commonGLSL}
+        void main() {
+          vec3 dir = normalize(vWorldDir);
+          vec3 col = computeSkyColor(dir, uSunDir) + computeSunDisc(dir, uSunDir);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+    const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+    scene.add(skyMesh);
+
+    // ==========================================
+    // 5. 高精細オーシャンシェーダー（頂点＋フラグメント）
+    // ==========================================
+    // 中心付近は高密度、遠方は広大にカバーする放射状グリッドを生成
+    function createOceanGeometry(size = 2400, segments = 360) {
+      const geo = new THREE.PlaneGeometry(size, size, segments, segments);
+      geo.rotateX(-Math.PI / 2);
+
+      // 中心に頂点を集中させる非線形スケーリング（近景の波のディテールを極限まで高める）
+      const pos = geo.attributes.position;
+      const half = size * 0.5;
+      for (let i = 0; i < pos.count; i++) {
+        let x = pos.getX(i) / half; // -1 ~ 1
+        let z = pos.getZ(i) / half; // -1 ~ 1
+        // 中心付近は細かく、外周に向かって指数関数的に広がる
+        const sx = Math.sign(x) * Math.pow(Math.abs(x), 1.65) * half;
+        const sz = Math.sign(z) * Math.pow(Math.abs(z), 1.65) * half;
+        pos.setXYZ(i, sx, 0, sz);
+      }
+      pos.needsUpdate = true;
+      return geo;
+    }
+
+    const oceanGeo = createOceanGeometry(2600, 380);
+
+    const oceanMat = new THREE.ShaderMaterial({
+      uniforms: uniforms,
+      wireframe: params.wireframe,
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        uniform float uWindSpeed;
+        uniform float uWaveHeight;
+        uniform float uChoppiness;
+
+        varying vec3 vWorldPos;
+        varying vec3 vNormal;
+        varying float vCrest;
+        varying float vDist;
+
+        // ゲルストナー波（1オクターブ分）
+        vec3 gerstnerWave(vec2 pos, vec2 dir, float steepness, float wavelength, float speed, float time, inout vec3 tangent, inout vec3 binormal) {
+          float k = 6.28318530718 / wavelength;
+          float c = sqrt(9.8 / k) * speed;
+          vec2 d = normalize(dir);
+          float f = k * (dot(d, pos) - c * time);
+          float a = (steepness / k) * uWaveHeight;
+
+          // 遠方でのエイリアシング防止用フェード
+          float distFade = exp(-length(pos) * 0.0014);
+          a *= distFade;
+
+          float cosF = cos(f);
+          float sinF = sin(f);
+
+          tangent += vec3(
+            -d.x * d.x * (steepness * sinF),
+            d.x * (steepness * cosF),
+            -d.x * d.y * (steepness * sinF)
+          ) * distFade;
+
+          binormal += vec3(
+            -d.x * d.y * (steepness * sinF),
+            d.y * (steepness * cosF),
+            -d.y * d.y * (steepness * sinF)
+          ) * distFade;
+
+          return vec3(
+            d.x * (a * cosF) * uChoppiness,
+            a * sinF,
+            d.y * (a * cosF) * uChoppiness
+          );
+        }
+
+        void main() {
+          vec4 worldBase = modelMatrix * vec4(position, 1.0);
+          vec2 p = worldBase.xz;
+          float t = uTime * uWindSpeed;
+
+          vec3 tangent = vec3(1.0, 0.0, 0.0);
+          vec3 binormal = vec3(0.0, 0.0, 1.0);
+          vec3 offset = vec3(0.0);
+
+          // 10層の異なる波長・方向・速度のうねりを合成
+          offset += gerstnerWave(p, vec2(1.0, 0.25),  0.16, 85.0, 1.05, t, tangent, binormal);
+          offset += gerstnerWave(p, vec2(0.85, -0.45), 0.14, 54.0, 1.10, t, tangent, binormal);
+          offset += gerstnerWave(p, vec2(0.65, 0.72),  0.12, 36.0, 1.15, t, tangent, binormal);
+          offset += gerstnerWave(p, vec2(-0.35, 0.92), 0.10, 24.0, 1.20, t, tangent, binormal);
+          offset += gerstnerWave(p, vec2(0.95, 0.10),  0.09, 16.5, 1.25, t, tangent, binormal);
+          offset += gerstnerWave(p, vec2(0.42, -0.88), 0.08, 11.2, 1.30, t, tangent, binormal);
+          offset += gerstnerWave(p, vec2(-0.78, -0.55),0.07, 7.8,  1.35, t, tangent, binormal);
+          offset += gerstnerWave(p, vec2(0.20, 0.98),  0.06, 5.1,  1.40, t, tangent, binormal);
+          offset += gerstnerWave(p, vec2(-0.90, 0.35), 0.05, 3.4,  1.45, t, tangent, binormal);
+          offset += gerstnerWave(p, vec2(0.55, 0.60),  0.04, 2.1,  1.50, t, tangent, binormal);
+
+          vec3 displacedPos = worldBase.xyz + offset;
+          vWorldPos = displacedPos;
+          vNormal = normalize(cross(binormal, tangent));
+          vCrest = offset.y;
+          vDist = length(cameraPosition - displacedPos);
+
+          gl_Position = projectionMatrix * viewMatrix * vec4(displacedPos, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform float uWindSpeed;
+        uniform float uFoamIntensity;
+        uniform float uWaterClarity;
+        uniform vec3 uDeepColor;
+        uniform vec3 uShallowColor;
+        uniform vec3 uScatterColor;
+
+        varying vec3 vWorldPos;
+        varying vec3 vNormal;
+        varying float vCrest;
+        varying float vDist;
+
+        ${commonGLSL}
+
+        // 高速ハッシュ＆2Dバリューノイズ
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i + vec2(0.0, 0.0)), hash21(i + vec2(1.0, 0.0)), u.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        // 非整数ブラウン運動（FBM）によるさざ波ハイトマップ
+        float seaFbm(vec2 p, float t) {
+          float sum = 0.0;
+          float amp = 0.5;
+          mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+          for (int i = 0; i < 5; i++) {
+            float n1 = noise(p + vec2(t * 0.7, -t * 0.5));
+            float n2 = noise(p * 1.15 - vec2(t * 0.4, t * 0.8));
+            // 尖った波紋を作るためのリッジ変換
+            float ridge = 1.0 - abs(n1 - n2);
+            sum += ridge * ridge * amp;
+            p = rot * p * 2.12;
+            amp *= 0.48;
+            t *= 1.18;
+          }
+          return sum;
+        }
+
+        // 勾配からマイクロ法線を算出
+        vec3 computeDetailNormal(vec2 uv, float t, float distFade) {
+          float eps = 0.06;
+          float hC = seaFbm(uv, t);
+          float hX = seaFbm(uv + vec2(eps, 0.0), t);
+          float hZ = seaFbm(uv + vec2(0.0, eps), t);
+
+          vec3 n = normalize(vec3((hC - hX) / eps * 0.14 * distFade, 1.0, (hC - hZ) / eps * 0.14 * distFade));
+          return n;
+        }
+
+        // 水中のコースティクス（集光模様）
+        float causticsPattern(vec2 uv, float t) {
+          vec2 p = mod(uv * 6.2831853, 6.2831853) - 250.0;
+          vec2 i = p;
+          float c = 1.0;
+          float inten = 0.005;
+          for (int n = 0; n < 4; n++) {
+            float time = t * (1.0 - (3.5 / float(n + 1)));
+            i = p + vec2(
+              cos(time - i.x) + sin(time + i.y),
+              sin(time - i.y) + cos(time + i.x)
+            );
+            c += 1.0 / length(vec2(
+              p.x / (sin(i.x + time) / inten),
+              p.y / (cos(i.y + time) / inten)
+            ));
+          }
+          c /= 4.0;
+          c = 1.17 - pow(c, 1.4);
+          return pow(abs(c), 8.0);
+        }
+
+        // GGX マイクロファセット鏡面反射（太陽のきらめき）
+        float ggxSpecular(vec3 N, vec3 V, vec3 L, float roughness) {
+          vec3 H = normalize(V + L);
+          float NdotH = max(dot(N, H), 0.0);
+          float NdotV = max(dot(N, V), 0.001);
+          float NdotL = max(dot(N, L), 0.0);
+
+          float a = roughness * roughness;
+          float a2 = a * a;
+          float denom = (NdotH * NdotH * (a2 - 1.0) + 1.0);
+          float D = a2 / (3.14159265 * denom * denom);
+
+          float k = (roughness + 1.0);
+          k = (k * k) / 8.0;
+          float G1V = NdotV / (NdotV * (1.0 - k) + k);
+          float G1L = NdotL / (NdotL * (1.0 - k) + k);
+
+          return (D * G1V * G1L) / (4.0 * NdotV * NdotL + 0.001);
+        }
+
+        void main() {
+          vec3 V = normalize(cameraPosition - vWorldPos);
+          vec3 L = normalize(uSunDir);
+          float t = uTime * uWindSpeed;
+
+          // 距離に応じてディテール法線を減衰させ遠方のノイズ（ジャギー）を防止
+          float detailFade = exp(-vDist * 0.0065);
+          vec3 detailN = computeDetailNormal(vWorldPos.xz * 0.28, t, detailFade);
+
+          // 頂点法線とマイクロ法線をブレンド
+          vec3 N = normalize(vec3(
+            vNormal.x + detailN.x,
+            vNormal.y,
+            vNormal.z + detailN.z
+          ));
+
+          // 1. フレネル反射係数（Schlick近似）
+          float NdotV = max(dot(N, V), 0.0);
+          float F0 = 0.02; // 水の屈折率 1.333 に基づく基本反射率
+          float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 5.0);
+          fresnel = clamp(fresnel, 0.0, 0.98);
+
+          // 2. 空の鏡面反射
+          vec3 R = reflect(-V, N);
+          R.y = abs(R.y); // 地平線下の反射アーティファクト防止
+          vec3 skyReflection = computeSkyColor(R, L);
+
+          // 3. 水体散乱・サブサーフェススキャタリング（波を透過する太陽光）
+          float sunVisibility = smoothstep(-0.1, 0.25, L.y);
+          float waveThickness = clamp((vCrest + 1.5) * 0.35, 0.0, 1.0);
+          float backLight = pow(max(dot(V, -L + N * 0.6), 0.0), 3.0);
+
+          vec3 waterBody = mix(uDeepColor, uShallowColor, uWaterClarity * 0.65);
+          // 太陽光を透かした波頭のターコイズ〜エメラルドグリーン発光
+          vec3 sss = uScatterColor * (backLight * 0.9 + waveThickness * 0.45) * sunVisibility * (0.4 + uWaterClarity);
+          waterBody += sss;
+
+          // 近距離で見える水中のコースティクス（集光模様）
+          float caustics = causticsPattern(vWorldPos.xz * 0.09 + N.xz * 0.25, t * 0.8);
+          waterBody += vec3(0.18, 0.42, 0.48) * caustics * detailFade * sunVisibility * uWaterClarity * 0.45;
+
+          // 4. 反射と屈折（水体色）の合成
+          vec3 color = mix(waterBody, skyReflection, fresnel);
+
+          // 5. 太陽の鋭いスペキュラハイライト（きらめき）
+          float specBroad = ggxSpecular(N, V, L, 0.14);
+          float specSharp = ggxSpecular(N, V, L, 0.035);
+          vec3 sunColor = mix(vec3(1.0, 0.42, 0.14), vec3(1.0, 0.96, 0.88), smoothstep(0.0, 0.25, L.y));
+          color += sunColor * (specBroad * 0.25 + specSharp * 1.35) * smoothstep(-0.02, 0.05, L.y);
+
+          // 6. 波頭の白波（フォーム・泡）
+          float foamNoise1 = noise(vWorldPos.xz * 0.85 + vec2(t * 0.4, -t * 0.3));
+          float foamNoise2 = noise(vWorldPos.xz * 3.2 - vec2(t * 0.6, t * 0.5));
+          float foamPattern = foamNoise1 * 0.65 + foamNoise2 * 0.35;
+
+          // 波の高さと急峻さ（法線の傾き）から泡発生領域を特定
+          float slope = 1.0 - N.y;
+          float crestMask = smoothstep(0.55, 1.85, vCrest + slope * 2.2);
+          float foam = smoothstep(0.48, 0.82, crestMask * foamPattern * 1.45) * uFoamIntensity * detailFade;
+          vec3 foamColor = mix(vec3(0.75, 0.85, 0.9), vec3(0.98, 0.99, 1.0), sunVisibility);
+          color = mix(color, foamColor, clamp(foam, 0.0, 0.92));
+
+          // 7. 水平線の大気フォグ（空と海をシームレスに溶け込ませる）
+          float fogFactor = 1.0 - exp(-pow(vDist * 0.00085, 2.0));
+          vec3 horizonSky = computeSkyColor(normalize(vec3(vWorldPos.x, 0.02, vWorldPos.z)), L);
+          color = mix(color, horizonSky, clamp(fogFactor, 0.0, 1.0));
+
+          gl_FragColor = vec4(color, 1.0);
+        }
+      `
+    });
+
+    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+    scene.add(oceanMesh);
+
+    // ==========================================
+    // 6. リアルタイムパラメータ調整UI (lil-gui)
+    // ==========================================
+    const gui = new GUI({ title: 'Ocean Controls' });
+
+    const envFolder = gui.addFolder('Sun & Atmosphere');
+    envFolder.add(params, 'sunElevation', -3, 75, 0.5).name('太陽高度').onChange(updateSunDirection);
+    envFolder.add(params, 'sunAzimuth', 0, 360, 1).name('太陽方位').onChange(updateSunDirection);
+
+    const waveFolder = gui.addFolder('Ocean Physics');
+    waveFolder.add(params, 'windSpeed', 0.0, 2.5, 0.05).name('風速・波の速さ').onChange(v => uniforms.uWindSpeed.value = v);
+    waveFolder.add(params, 'waveHeight', 0.1, 2.2, 0.05).name('波の高さ').onChange(v => uniforms.uWaveHeight.value = v);
+    waveFolder.add(params, 'choppiness', 0.2, 2.2, 0.05).name('波の尖り具合').onChange(v => uniforms.uChoppiness.value = v);
+    waveFolder.add(params, 'foamIntensity', 0.0, 2.0, 0.05).name('白波（泡）の量').onChange(v => uniforms.uFoamIntensity.value = v);
+    waveFolder.add(params, 'waterClarity', 0.0, 1.5, 0.05).name('海水の透明度').onChange(v => uniforms.uWaterClarity.value = v);
+
+    const debugFolder = gui.addFolder('Debug');
+    debugFolder.add(params, 'wireframe').name('ワイヤーフレーム表示').onChange(v => oceanMat.wireframe = v);
+
+    // ==========================================
+    // 7. リサイズ対応＆アニメーションループ
+    // ==========================================
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    });
+
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      uniforms.uTime.value = clock.getElapsedTime();
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
