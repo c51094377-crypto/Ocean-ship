@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GLB Ship &amp; Ocean Buoyancy Engine</title>
+  <title>GLB Ship &amp; Ocean Gravity Buoyancy Engine</title>
   <style>
     :root {
       --bg: rgba(8, 16, 28, 0.78);
@@ -71,7 +71,7 @@
 
     .badge {
       padding: 10px 14px;
-      max-width: 560px;
+      max-width: 600px;
     }
 
     .badge-title {
@@ -135,7 +135,7 @@
       position: fixed;
       top: 76px;
       right: 14px;
-      width: 318px;
+      width: 322px;
       max-height: calc(100vh - 124px);
       overflow-y: auto;
       padding: 14px;
@@ -306,8 +306,8 @@
 
   <div class="hud-top">
     <div class="badge">
-      <div class="badge-title">GLB Ship &amp; Ocean Gravity Buoyancy Simulator</div>
-      <div class="badge-sub" id="model-status">モデル: 内蔵デモ船 (10.0t固定 / 喫水オフセット 0.35m) — .glb / .gltf をドロップまたは選択して読み込み</div>
+      <div class="badge-title">GLB Ship &amp; Ocean Gravity Buoyancy Engine</div>
+      <div class="badge-sub" id="model-status">モデル: 内蔵デモ船 (10.0t固定 / 喫水オフセット 0.35m / wdir=35°) — .glb / .gltf をドロップまたは選択して読み込み</div>
     </div>
 
     <div class="controls-bar">
@@ -347,7 +347,7 @@
         <input id="s-time" type="range" min="0" max="24" step="0.05" value="16.20" />
       </div>
       <div class="row">
-        <label>方位角 (az) <span class="val" id="v-az">215</span></label>
+        <label>太陽方位角 (az) <span class="val" id="v-az">215</span></label>
         <input id="s-az" type="range" min="0" max="360" step="1" value="215" />
       </div>
       <div class="row">
@@ -355,24 +355,36 @@
         <input id="s-wind" type="range" min="0" max="3.0" step="0.05" value="1.15" />
       </div>
       <div class="row">
-        <label>波高 (wave) <span class="val" id="v-wave">0.65</span></label>
-        <input id="s-wave" type="range" min="0" max="2.5" step="0.05" value="0.65" />
+        <label>風向 (wdir) <span class="val" id="v-wdir">35</span></label>
+        <input id="s-wdir" type="range" min="0" max="360" step="1" value="35" />
+      </div>
+      <div class="row">
+        <label>波高 (wave) <span class="val" id="v-wave">1.00</span></label>
+        <input id="s-wave" type="range" min="0" max="2.5" step="0.05" value="1.00" />
       </div>
       <div class="row">
         <label>さざ波 (chop) <span class="val" id="v-chop">1.40</span></label>
         <input id="s-chop" type="range" min="0" max="3.0" step="0.05" value="1.40" />
       </div>
       <div class="row">
-        <label>白波フォーム (foam) <span class="val" id="v-foam">2.20</span></label>
-        <input id="s-foam" type="range" min="0" max="4.0" step="0.05" value="2.20" />
+        <label>白波フォーム (foam) <span class="val" id="v-foam">1.20</span></label>
+        <input id="s-foam" type="range" min="0" max="4.0" step="0.05" value="1.20" />
       </div>
       <div class="row">
         <label>透明度 (clarity) <span class="val" id="v-clarity">0.10</span></label>
         <input id="s-clarity" type="range" min="0" max="1.0" step="0.02" value="0.10" />
       </div>
       <div class="row">
-        <label>ゴッドレイ (rays) <span class="val" id="v-rays">2.00</span></label>
-        <input id="s-rays" type="range" min="0" max="4.0" step="0.05" value="2.00" />
+        <label>ゴッドレイ (rays) <span class="val" id="v-rays">1.00</span></label>
+        <input id="s-rays" type="range" min="0" max="4.0" step="0.05" value="1.00" />
+      </div>
+      <div class="row">
+        <label>航跡強さ (wake) <span class="val" id="v-wake">1.25</span></label>
+        <input id="s-wake" type="range" min="0" max="3.0" step="0.05" value="1.25" />
+      </div>
+      <div class="row">
+        <label>航跡残存 (wkeep) <span class="val" id="v-wkeep">1.00</span></label>
+        <input id="s-wkeep" type="range" min="0.1" max="3.0" step="0.05" value="1.00" />
       </div>
       <div class="row">
         <label>露光 (exp) <span class="val" id="v-exp">1.05</span></label>
@@ -394,7 +406,7 @@
   <div class="help-bar">
     左ドラッグ: 視点回転 / 右ドラッグ: パン / ホイール: ズーム | WASD・矢印キー: 船の前後進・旋回
   </div>
-  <div class="telemetry" id="telemetry">Y: 0.00m | Vy: 0.00m/s | Pitch: 0.0° | Roll: 0.0°</div>
+  <div class="telemetry" id="telemetry">Mass: 10.0t | DraftOff: +0.35m | Y: 0.00m | Vy: 0.00m/s | P/R: 0.0° / 0.0°</div>
 
   <script type="module">
     import * as THREE from 'three';
@@ -403,11 +415,11 @@
 
     // ユーザー指定の固定パラメータ
     const FIXED_SHIP_MASS_TONS = 10.0;
-    const FIXED_SHIP_MASS_KG = FIXED_SHIP_MASS_TONS * 1000.0; // 10t = 10,000 kg
+    const FIXED_SHIP_MASS_KG = FIXED_SHIP_MASS_TONS * 1000.0; // 10t = 10,000 kg 固定
     const FIXED_DRAFT_OFFSET = 0.35; // 喫水オフセット 0.35m 固定
     const GRAVITY = 9.81;
 
-    // URLハッシュの初期値
+    // 指定マップURLの初期パラメータ
     const DEFAULT_PARAMS = {
       q: 'Auto',
       time: 16.20,
@@ -420,11 +432,14 @@
       cdens: 1.25,
       cspeed: 1.0,
       wind: 1.15,
-      wave: 0.65,
+      wdir: 35,
+      wave: 1.00,
       chop: 1.40,
-      foam: 2.20,
+      foam: 1.20,
       clarity: 0.10,
-      rays: 2.00,
+      rays: 1.00,
+      wake: 1.25,
+      wkeep: 1.00,
       cx: 0.00,
       cy: 11.00,
       cz: 40.00,
@@ -464,13 +479,13 @@
       const sp = new URLSearchParams();
       const keysInOrder = [
         'q', 'time', 'az', 'mphase', 'stars', 'vol', 'atmo', 'cloud', 'cdens', 'cspeed',
-        'wind', 'wave', 'chop', 'foam', 'clarity', 'rays',
+        'wind', 'wdir', 'wave', 'chop', 'foam', 'clarity', 'rays', 'wake', 'wkeep',
         'cx', 'cy', 'cz', 'tx', 'ty', 'tz', 'dpr', 'tm', 'exp', 'fov', 'pano'
       ];
       for (const k of keysInOrder) {
         const v = state[k];
         if (typeof v === 'number') {
-          if (k === 'az' || k === 'pano') sp.set(k, String(Math.round(v)));
+          if (k === 'az' || k === 'wdir' || k === 'pano') sp.set(k, String(Math.round(v)));
           else if (k === 'fov') sp.set(k, v.toFixed(1));
           else sp.set(k, v.toFixed(2));
         } else {
@@ -579,28 +594,74 @@
     sunLight.shadow.camera.bottom = -d;
     scene.add(sunLight);
 
+    // 航跡リングバッファ（wake / wkeep 反映用）
+    const WAKE_COUNT = 80;
+    const wakeTrail = [];
+    for (let i = 0; i < WAKE_COUNT; i++) {
+      wakeTrail.push({ x: 0, z: 0, age: 999, strength: 0 });
+    }
+    let wakeCursor = 0;
+    let wakeSpawnAccum = 0;
+
+    function getWindVector() {
+      const rad = THREE.MathUtils.degToRad(state.wdir);
+      return {
+        x: Math.sin(rad),
+        z: Math.cos(rad)
+      };
+    }
+
+    function getWakeHeightAt(x, z, simTime) {
+      if (state.wake <= 0.001) return 0;
+      const keepTime = Math.max(0.4, 3.5 * state.wkeep);
+      let hWake = 0;
+      for (let i = 0; i < WAKE_COUNT; i++) {
+        const pt = wakeTrail[i];
+        if (pt.age > keepTime || pt.strength <= 0.01) continue;
+        const dx = x - pt.x;
+        const dz = z - pt.z;
+        const distSq = dx * dx + dz * dz;
+        const radius = 2.4 + pt.age * 1.45;
+        if (distSq < radius * radius * 2.5) {
+          const lifeFade = Math.max(0, 1.0 - pt.age / keepTime);
+          const ripple = Math.cos(Math.sqrt(distSq) * 2.6 - simTime * 7.0);
+          const env = Math.exp(-distSq / (radius * radius));
+          hWake += ripple * env * lifeFade * pt.strength * state.wake * 0.14;
+        }
+      }
+      return hWake;
+    }
+
     // 決定的波浪高さ関数（CPU物理計算とGPUシェーダーで整合）
     function getWaveHeight(x, z, t) {
-      const amp = Math.max(0.02, state.wave * (0.65 + 0.35 * state.wind));
+      const amp = Math.max(0.01, state.wave * (0.65 + 0.35 * state.wind));
       const chop = Math.max(0.0, state.chop);
       const speed = 1.15 + 0.35 * state.wind;
       const phase = t * speed;
 
-      const w1 = Math.sin(x * 0.14 + z * 0.09 + phase) * 0.52;
-      const w2 = Math.cos(x * -0.11 + z * 0.19 + phase * 1.23) * 0.31;
-      const w3 = Math.sin(x * 0.27 - z * 0.23 + phase * 1.67) * 0.17 * (0.4 + 0.6 * chop);
-      const w4 = Math.cos(x * 0.53 + z * 0.47 - phase * 2.15) * 0.06 * chop;
+      const wv = getWindVector();
+      const perpX = -wv.z;
+      const perpZ = wv.x;
 
-      return (w1 + w2 + w3 + w4) * amp;
+      const along = x * wv.x + z * wv.z;
+      const across = x * perpX + z * perpZ;
+
+      const w1 = Math.sin(along * 0.14 + across * 0.06 + phase) * 0.52;
+      const w2 = Math.cos(along * 0.19 - across * 0.13 + phase * 1.23) * 0.31;
+      const w3 = Math.sin(along * 0.27 + across * 0.21 + phase * 1.67) * 0.17 * (0.4 + 0.6 * chop);
+      const w4 = Math.cos(along * 0.53 - across * 0.44 - phase * 2.15) * 0.06 * chop;
+
+      return (w1 + w2 + w3 + w4) * amp + getWakeHeightAt(x, z, t);
     }
 
-    // カスタム海洋シェーダー（波頂フォーム・スペキュラ・水深感）
+    // カスタム海洋シェーダー（波頂フォーム・スペキュラ・水深感・wdir反映）
     const oceanGeo = new THREE.PlaneGeometry(1400, 1400, 260, 260);
     oceanGeo.rotateX(-Math.PI / 2);
 
     const oceanUniforms = {
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0, 0.5, -0.8).normalize() },
+      uWindDir: { value: new THREE.Vector2(Math.sin(THREE.MathUtils.degToRad(state.wdir)), Math.cos(THREE.MathUtils.degToRad(state.wdir))) },
       uWaveAmp: { value: state.wave },
       uWind: { value: state.wind },
       uChop: { value: state.chop },
@@ -616,6 +677,7 @@
       uniforms: oceanUniforms,
       vertexShader: /* glsl */ `
         uniform float uTime;
+        uniform vec2 uWindDir;
         uniform float uWaveAmp;
         uniform float uWind;
         uniform float uChop;
@@ -624,14 +686,19 @@
         varying float vCrest;
 
         float evalWave(vec2 p, float t) {
-          float amp = max(0.02, uWaveAmp * (0.65 + 0.35 * uWind));
+          float amp = max(0.01, uWaveAmp * (0.65 + 0.35 * uWind));
           float speed = 1.15 + 0.35 * uWind;
           float ph = t * speed;
 
-          float w1 = sin(p.x * 0.14 + p.y * 0.09 + ph) * 0.52;
-          float w2 = cos(p.x * -0.11 + p.y * 0.19 + ph * 1.23) * 0.31;
-          float w3 = sin(p.x * 0.27 - p.y * 0.23 + ph * 1.67) * 0.17 * (0.4 + 0.6 * uChop);
-          float w4 = cos(p.x * 0.53 + p.y * 0.47 - ph * 2.15) * 0.06 * uChop;
+          vec2 wd = normalize(uWindDir + vec2(1e-5));
+          vec2 wp = vec2(-wd.y, wd.x);
+          float along = dot(p, wd);
+          float across = dot(p, wp);
+
+          float w1 = sin(along * 0.14 + across * 0.06 + ph) * 0.52;
+          float w2 = cos(along * 0.19 - across * 0.13 + ph * 1.23) * 0.31;
+          float w3 = sin(along * 0.27 + across * 0.21 + ph * 1.67) * 0.17 * (0.4 + 0.6 * uChop);
+          float w4 = cos(along * 0.53 - across * 0.44 - ph * 2.15) * 0.06 * uChop;
           return (w1 + w2 + w3 + w4) * amp;
         }
 
@@ -640,7 +707,6 @@
           float h = evalWave(worldPosition.xz, uTime);
           worldPosition.y += h;
 
-          // チョッピー横変位
           float eps = 0.6;
           float hx = evalWave(worldPosition.xz + vec2(eps, 0.0), uTime);
           float hz = evalWave(worldPosition.xz + vec2(0.0, eps), uTime);
@@ -656,6 +722,7 @@
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform vec3 uSunDir;
+        uniform vec2 uWindDir;
         uniform float uWaveAmp;
         uniform float uWind;
         uniform float uChop;
@@ -670,14 +737,19 @@
         varying float vCrest;
 
         float evalWave(vec2 p, float t) {
-          float amp = max(0.02, uWaveAmp * (0.65 + 0.35 * uWind));
+          float amp = max(0.01, uWaveAmp * (0.65 + 0.35 * uWind));
           float speed = 1.15 + 0.35 * uWind;
           float ph = t * speed;
 
-          float w1 = sin(p.x * 0.14 + p.y * 0.09 + ph) * 0.52;
-          float w2 = cos(p.x * -0.11 + p.y * 0.19 + ph * 1.23) * 0.31;
-          float w3 = sin(p.x * 0.27 - p.y * 0.23 + ph * 1.67) * 0.17 * (0.4 + 0.6 * uChop);
-          float w4 = cos(p.x * 0.53 + p.y * 0.47 - ph * 2.15) * 0.06 * uChop;
+          vec2 wd = normalize(uWindDir + vec2(1e-5));
+          vec2 wp = vec2(-wd.y, wd.x);
+          float along = dot(p, wd);
+          float across = dot(p, wp);
+
+          float w1 = sin(along * 0.14 + across * 0.06 + ph) * 0.52;
+          float w2 = cos(along * 0.19 - across * 0.13 + ph * 1.23) * 0.31;
+          float w3 = sin(along * 0.27 + across * 0.21 + ph * 1.67) * 0.17 * (0.4 + 0.6 * uChop);
+          float w4 = cos(along * 0.53 - across * 0.44 - ph * 2.15) * 0.06 * uChop;
           return (w1 + w2 + w3 + w4) * amp;
         }
 
@@ -688,7 +760,6 @@
           float hX = evalWave(p + vec2(eps, 0.0), uTime);
           float hZ = evalWave(p + vec2(0.0, eps), uTime);
 
-          // 微小リップル法線
           float ripple = sin(p.x * 3.1 + p.y * 2.4 - uTime * 2.8) * 0.035 * (0.4 + uChop)
                        + cos(p.x * -4.7 + p.y * 5.2 + uTime * 3.4) * 0.025 * (0.4 + uChop);
 
@@ -698,7 +769,7 @@
 
           float fresnel = pow(1.0 - max(dot(N, V), 0.0), 4.0);
           vec3 R = reflect(-V, N);
-          float spec = pow(max(dot(R, L), 0.0), 180.0) * (1.4 + 0.6 * uRays);
+          float spec = pow(max(dot(R, L), 0.0), 180.0) * (1.2 + 0.6 * uRays);
 
           float crestFactor = smoothstep(0.55, 0.98, vCrest);
           float steepness = clamp(length(N.xz) * 2.2, 0.0, 1.0);
@@ -711,7 +782,6 @@
           vec3 foamCol = vec3(0.92, 0.97, 1.0);
           vec3 finalCol = mix(baseCol, foamCol, foamMask);
 
-          // 距離フェード
           float dist = length(cameraPosition.xz - p);
           float fogFactor = 1.0 - exp(-pow(dist * mix(0.0022, 0.0009, uClarity), 2.0));
           finalCol = mix(finalCol, uSkyColor * 0.82, clamp(fogFactor, 0.0, 1.0));
@@ -758,7 +828,6 @@
         metalness: 0.2
       });
 
-      // 船体
       const hullGeo = new THREE.BoxGeometry(2.6, 1.3, 8.6);
       const hull = new THREE.Mesh(hullGeo, hullMat);
       hull.position.set(0, 0.25, 0);
@@ -766,7 +835,6 @@
       hull.receiveShadow = true;
       group.add(hull);
 
-      // 船首くさび
       const bowGeo = new THREE.ConeGeometry(1.85, 3.2, 4);
       bowGeo.rotateY(Math.PI / 4);
       bowGeo.rotateX(Math.PI / 2);
@@ -776,28 +844,24 @@
       bow.castShadow = true;
       group.add(bow);
 
-      // 甲板
       const deckGeo = new THREE.BoxGeometry(2.36, 0.14, 8.2);
       const deck = new THREE.Mesh(deckGeo, deckMat);
       deck.position.set(0, 0.94, 0.1);
       deck.receiveShadow = true;
       group.add(deck);
 
-      // 操舵室・キャビン
       const cabinGeo = new THREE.BoxGeometry(1.9, 1.25, 2.5);
       const cabin = new THREE.Mesh(cabinGeo, cabinMat);
       cabin.position.set(0, 1.6, 1.1);
       cabin.castShadow = true;
       group.add(cabin);
 
-      // ブリッジ屋根
       const roofGeo = new THREE.BoxGeometry(2.15, 0.16, 2.8);
       const roof = new THREE.Mesh(roofGeo, accentMat);
       roof.position.set(0, 2.28, 1.1);
       roof.castShadow = true;
       group.add(roof);
 
-      // マスト・煙突
       const mastGeo = new THREE.CylinderGeometry(0.06, 0.09, 2.4, 12);
       const mast = new THREE.Mesh(mastGeo, cabinMat);
       mast.position.set(0, 3.4, 1.1);
@@ -813,7 +877,6 @@
         modelHolder.remove(modelHolder.children[0]);
       }
 
-      // 標準サイズ（長さ約9m）に正規化
       const rawBox = new THREE.Box3().setFromObject(obj3d);
       const rawSize = new THREE.Vector3();
       rawBox.getSize(rawSize);
@@ -821,7 +884,6 @@
       const normFactor = 9.0 / maxDim;
       obj3d.scale.multiplyScalar(normFactor);
 
-      // 底面中央をローカル原点(0,0,0)に揃える
       const scaledBox = new THREE.Box3().setFromObject(obj3d);
       const center = new THREE.Vector3();
       scaledBox.getCenter(center);
@@ -870,7 +932,7 @@
             shipPhysics.omegaY = 0;
             shipPhysics.omegaZ = 0;
             shipRoot.position.y += 1.2;
-            modelStatusEl.textContent = `モデル: ${file.name} (10.0t固定 / 喫水オフセット +0.35m)`;
+            modelStatusEl.textContent = `モデル: ${file.name} (10.0t固定 / 喫水オフセット +0.35m / wdir=${Math.round(state.wdir)}°)`;
             showToast(`GLBモデルを読み込みました: ${file.name}`);
           },
           (err) => {
@@ -904,7 +966,6 @@
       const subSteps = 3;
       const h = clampedDt / subSteps;
 
-      // 操船入力（前後・旋回）
       let throttle = 0;
       let steer = 0;
       if (keys.has('KeyW') || keys.has('ArrowUp')) throttle += 1;
@@ -930,13 +991,6 @@
         let torqueRoll = 0;
         let submergedCount = 0;
 
-        const cosY = Math.cos(shipPhysics.yaw);
-        const sinY = Math.sin(shipPhysics.yaw);
-        const cosP = Math.cos(shipPhysics.pitch);
-        const sinP = Math.sin(shipPhysics.pitch);
-        const cosR = Math.cos(shipPhysics.roll);
-        const sinR = Math.sin(shipPhysics.roll);
-
         const euler = new THREE.Euler(shipPhysics.pitch, shipPhysics.yaw, shipPhysics.roll, 'YXZ');
         const totalSamples = cols * rows;
         const perSampleMass = FIXED_SHIP_MASS_KG / totalSamples;
@@ -946,7 +1000,6 @@
           for (let iz = 0; iz < rows; iz++) {
             const nz = rows > 1 ? (iz / (rows - 1)) * 2 - 1 : 0;
 
-            // 船底基準点に固定喫水オフセット +0.35m を適用
             const localPt = new THREE.Vector3(
               nx * shipHalfExtents.x * 0.85,
               -FIXED_DRAFT_OFFSET,
@@ -963,7 +1016,6 @@
             if (depth > 0) {
               submergedCount++;
               const subRatio = THREE.MathUtils.clamp(depth / 0.85, 0.05, 1.5);
-              // 10t船体が安定浮遊するスケールで浮力計算
               const fBuoy = perSampleMass * GRAVITY * 2.35 * subRatio * state.buoyancy;
               totalBuoyancyY += fBuoy;
 
@@ -973,10 +1025,14 @@
           }
         }
 
-        // 推進力・横流れ抵抗・減衰
+        // 風力・推進力・横流れ抵抗・減衰
+        const wv = getWindVector();
+        const windForceX = wv.x * state.wind * 1800;
+        const windForceZ = wv.z * state.wind * 1800;
         const thrustForce = throttle * 42000;
-        const fx = forwardDir.x * thrustForce - shipPhysics.vx * 3600;
-        const fz = forwardDir.z * thrustForce - shipPhysics.vz * 3600;
+
+        const fx = forwardDir.x * thrustForce + windForceX - shipPhysics.vx * 3600;
+        const fz = forwardDir.z * thrustForce + windForceZ - shipPhysics.vz * 3600;
         const fy = gravityForceY + totalBuoyancyY - shipPhysics.vy * (submergedCount > 0 ? 18500 : 120);
 
         shipPhysics.vx += (fx / FIXED_SHIP_MASS_KG) * h;
@@ -987,7 +1043,6 @@
         shipRoot.position.y += shipPhysics.vy * h;
         shipRoot.position.z += shipPhysics.vz * h;
 
-        // 姿勢（ピッチ・ロール・ヨー）更新
         const waterDamping = submergedCount > 0 ? 3.2 : 0.35;
         shipPhysics.omegaX += (torquePitch - shipPhysics.pitch * 4.2 - shipPhysics.omegaX * waterDamping) * h;
         shipPhysics.omegaZ += (torqueRoll - shipPhysics.roll * 4.6 - shipPhysics.omegaZ * waterDamping) * h;
@@ -998,6 +1053,24 @@
         shipPhysics.yaw += shipPhysics.omegaY * h;
 
         shipRoot.rotation.set(shipPhysics.pitch, shipPhysics.yaw, shipPhysics.roll, 'YXZ');
+      }
+
+      // 航跡ポイント更新
+      const speedMag = Math.hypot(shipPhysics.vx, shipPhysics.vz);
+      wakeSpawnAccum += clampedDt * (0.5 + speedMag * 0.45);
+      if (wakeSpawnAccum >= 0.14) {
+        wakeSpawnAccum = 0;
+        const sternOffset = shipHalfExtents.z * 0.85;
+        wakeTrail[wakeCursor] = {
+          x: shipRoot.position.x - forwardDir.x * sternOffset,
+          z: shipRoot.position.z - forwardDir.z * sternOffset,
+          age: 0,
+          strength: THREE.MathUtils.clamp(0.35 + speedMag * 0.25, 0.35, 2.0)
+        };
+        wakeCursor = (wakeCursor + 1) % WAKE_COUNT;
+      }
+      for (let i = 0; i < WAKE_COUNT; i++) {
+        wakeTrail[i].age += clampedDt;
       }
     }
 
@@ -1028,11 +1101,17 @@
     bindSlider('s-time', 'v-time', 'time', 2, () => updateSunAndSky());
     bindSlider('s-az', 'v-az', 'az', 0, () => updateSunAndSky());
     bindSlider('s-wind', 'v-wind', 'wind', 2);
+    bindSlider('s-wdir', 'v-wdir', 'wdir', 0, (v) => {
+      const rad = THREE.MathUtils.degToRad(v);
+      oceanUniforms.uWindDir.value.set(Math.sin(rad), Math.cos(rad));
+    });
     bindSlider('s-wave', 'v-wave', 'wave', 2);
     bindSlider('s-chop', 'v-chop', 'chop', 2);
     bindSlider('s-foam', 'v-foam', 'foam', 2);
     bindSlider('s-clarity', 'v-clarity', 'clarity', 2, () => updateSunAndSky());
     bindSlider('s-rays', 'v-rays', 'rays', 2, () => updateSunAndSky());
+    bindSlider('s-wake', 'v-wake', 'wake', 2);
+    bindSlider('s-wkeep', 'v-wkeep', 'wkeep', 2);
     bindSlider('s-exp', 'v-exp', 'exp', 2, (v) => {
       renderer.toneMappingExposure = v;
     });
@@ -1073,7 +1152,7 @@
     // アクションボタン
     document.getElementById('btn-demo-ship').addEventListener('click', () => {
       applyShipModel(createDemoShip());
-      modelStatusEl.textContent = 'モデル: 内蔵デモ船 (10.0t固定 / 喫水オフセット +0.35m)';
+      modelStatusEl.textContent = `モデル: 内蔵デモ船 (10.0t固定 / 喫水オフセット +0.35m / wdir=${Math.round(state.wdir)}°)`;
       showToast('内蔵デモ船に切り替えました');
     });
 
@@ -1147,12 +1226,13 @@
 
       stepShipPhysics(dt, elapsedSim);
 
-      // 海面を船体周辺へ追従させて無限海洋感を維持
       oceanMesh.position.x = Math.floor(shipRoot.position.x / 20) * 20;
       oceanMesh.position.z = Math.floor(shipRoot.position.z / 20) * 20;
 
+      const wRad = THREE.MathUtils.degToRad(state.wdir);
       oceanUniforms.uTime.value = elapsedSim;
       oceanUniforms.uSunDir.value.copy(sunDir);
+      oceanUniforms.uWindDir.value.set(Math.sin(wRad), Math.cos(wRad));
       oceanUniforms.uWaveAmp.value = state.wave;
       oceanUniforms.uWind.value = state.wind;
       oceanUniforms.uChop.value = state.chop;
