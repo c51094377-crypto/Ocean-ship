@@ -22,17 +22,38 @@
       height: 100%;
       display: block;
     }
-    #status {
+    #ui {
       position: fixed;
       top: 12px;
       left: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      z-index: 10;
+    }
+    #fileInput {
+      display: none;
+    }
+    .btn {
+      padding: 8px 12px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 6px;
+      background: rgba(30, 34, 42, 0.85);
+      color: #f0f2f5;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .btn:hover {
+      background: rgba(50, 56, 68, 0.95);
+    }
+    #status {
       padding: 8px 12px;
       border-radius: 6px;
       background: rgba(0, 0, 0, 0.65);
       color: #f0f2f5;
       font-size: 13px;
       pointer-events: none;
-      z-index: 10;
     }
   </style>
   <script type="importmap">
@@ -45,7 +66,11 @@
   </script>
 </head>
 <body>
-  <div id="status">モデルを読み込み中...</div>
+  <div id="ui">
+    <label for="fileInput" class="btn">GLBファイルを選択</label>
+    <input id="fileInput" type="file" accept=".glb,model/gltf-binary" />
+    <div id="status">モデルを読み込み中...</div>
+  </div>
   <canvas id="viewer"></canvas>
 
   <script type="module">
@@ -53,9 +78,11 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    const MODEL_URL = './model.glb';
+    // 初期表示したいモデルパス（不要な場合は空文字 '' にできます）
+    const DEFAULT_MODEL_URL = './model.glb';
 
     const canvas = document.getElementById('viewer');
+    const fileInput = document.getElementById('fileInput');
     const statusEl = document.getElementById('status');
 
     // シーン作成
@@ -82,7 +109,7 @@
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
 
-    // カメラ操作（ドラッグで回転、スクロールでズーム、右ドラッグでパン）
+    // カメラ操作
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.05;
@@ -96,7 +123,52 @@
     dirLight.position.set(5, 10, 7.5);
     scene.add(dirLight);
 
-    // モデルを画面中央・適度なサイズに自動調整して配置する関数
+    // 現在表示中のモデルとアニメーションミキサー
+    let currentModel = null;
+    let mixer = null;
+    let activeObjectUrl = null;
+    const clock = new THREE.Clock();
+    const loader = new GLTFLoader();
+
+    // ジオメトリ・マテリアル・テクスチャを解放して前のモデルを削除
+    function disposeObject(obj) {
+      obj.traverse((child) => {
+        if (child.isMesh) {
+          if (child.geometry) child.geometry.dispose();
+          const materials = Array.isArray(child.material)
+            ? child.material
+            : [child.material];
+          materials.forEach((mat) => {
+            if (!mat) return;
+            for (const key of Object.keys(mat)) {
+              const val = mat[key];
+              if (val && val.isTexture) {
+                val.dispose();
+              }
+            }
+            mat.dispose();
+          });
+        }
+      });
+    }
+
+    function clearCurrentModel() {
+      if (mixer) {
+        mixer.stopAllAction();
+        mixer = null;
+      }
+      if (currentModel) {
+        scene.remove(currentModel);
+        disposeObject(currentModel);
+        currentModel = null;
+      }
+      if (activeObjectUrl) {
+        URL.revokeObjectURL(activeObjectUrl);
+        activeObjectUrl = null;
+      }
+    }
+
+    // モデルを画面中央・適度なサイズに自動調整
     function fitCameraToObject(object, offset = 1.35) {
       const box = new THREE.Box3().setFromObject(object);
       if (box.isEmpty()) return;
@@ -104,12 +176,11 @@
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
 
-      // 原点基準に中心をずらす
       object.position.sub(center);
 
       const maxDim = Math.max(size.x, size.y, size.z);
       const fov = THREE.MathUtils.degToRad(camera.fov);
-      let cameraZ = Math.abs(maxDim / 2 / Math.tan(fov / 2)) * offset;
+      const cameraZ = Math.abs(maxDim / 2 / Math.tan(fov / 2)) * offset;
 
       camera.position.set(maxDim * 0.6, maxDim * 0.4, cameraZ);
       camera.near = Math.max(maxDim / 100, 0.01);
@@ -120,39 +191,59 @@
       controls.update();
     }
 
-    // GLB読み込み
-    let mixer = null;
-    const clock = new THREE.Clock();
-    const loader = new GLTFLoader();
+    // URL（または Blob URL）から GLB を読み込む
+    function loadGlbFromUrl(url, labelName = 'モデル') {
+      clearCurrentModel();
+      statusEl.textContent = `${labelName} を読み込み中...`;
 
-    loader.load(
-      MODEL_URL,
-      (gltf) => {
-        const root = gltf.scene;
-        scene.add(root);
-        fitCameraToObject(root);
+      loader.load(
+        url,
+        (gltf) => {
+          currentModel = gltf.scene;
+          scene.add(currentModel);
+          fitCameraToObject(currentModel);
 
-        // 埋め込みアニメーションがあれば再生
-        if (gltf.animations && gltf.animations.length > 0) {
-          mixer = new THREE.AnimationMixer(root);
-          gltf.animations.forEach((clip) => {
-            mixer.clipAction(clip).play();
-          });
+          if (gltf.animations && gltf.animations.length > 0) {
+            mixer = new THREE.AnimationMixer(currentModel);
+            gltf.animations.forEach((clip) => {
+              mixer.clipAction(clip).play();
+            });
+          }
+
+          statusEl.textContent = `${labelName} 表示中（ドラッグ：回転 / スクロール：拡大縮小）`;
+        },
+        (xhr) => {
+          if (xhr.total > 0) {
+            const percent = Math.round((xhr.loaded / xhr.total) * 100);
+            statusEl.textContent = `${labelName} を読み込み中... ${percent}%`;
+          }
+        },
+        (error) => {
+          console.error('GLB読み込みエラー:', error);
+          statusEl.textContent = `${labelName} の読み込みに失敗しました。`;
         }
+      );
+    }
 
-        statusEl.textContent = '読み込み完了（ドラッグ：回転 / スクロール：拡大縮小）';
-      },
-      (xhr) => {
-        if (xhr.total > 0) {
-          const percent = Math.round((xhr.loaded / xhr.total) * 100);
-          statusEl.textContent = `読み込み中... ${percent}%`;
-        }
-      },
-      (error) => {
-        console.error('GLB読み込みエラー:', error);
-        statusEl.textContent = '読み込みに失敗しました。ファイルパスや公開設定を確認してください。';
-      }
-    );
+    // ファイル選択時の処理
+    fileInput.addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      const objectUrl = URL.createObjectURL(file);
+      loadGlbFromUrl(objectUrl, file.name);
+      activeObjectUrl = objectUrl;
+
+      // 同じファイルを再選択できるようリセット
+      fileInput.value = '';
+    });
+
+    // 初期モデル読み込み
+    if (DEFAULT_MODEL_URL) {
+      loadGlbFromUrl(DEFAULT_MODEL_URL, DEFAULT_MODEL_URL);
+    } else {
+      statusEl.textContent = '「GLBファイルを選択」から読み込んでください';
+    }
 
     // ウィンドウリサイズ対応
     window.addEventListener('resize', () => {
