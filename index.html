@@ -224,5 +224,157 @@
       requestAnimationFrame(physicsLoop);
     })();
   </script>
+
+  <!-- ▼ ここから追加（マップ側UI連携＆WebGL描画フックによる実座標・重力・波揺れ駆動） ▼ -->
+  <script>
+    (function bindMapControlsAndWebGLGravity() {
+      const frame = document.getElementById('mapFrame');
+      const GRAVITY = 9.81;
+      const BUOYANCY_K = 22.0;
+      const DAMPING = 0.90;
+      const WIND_RAD = (35 * Math.PI) / 180;
+
+      let posX = 0;
+      let posY = 2.5; // 初期ドロップ時は少し上から重力で着水させる
+      let posZ = 0;
+      let yawDeg = 0;
+      let vy = 0;
+      let vx = 0;
+      let vz = 0;
+      let hasDroppedModel = false;
+      let uiControls = null;
+      let lastT = performance.now();
+
+      function findMapControls(doc) {
+        if (!doc) return null;
+        const labels = Array.from(doc.querySelectorAll('label, div, span'));
+        let floatCheckbox = null;
+        let xInputs = [];
+        let yInputs = [];
+        let zInputs = [];
+        let yawInputs = [];
+
+        // 「海面の波に浮かべる」チェックボックスを検出
+        const checkboxes = Array.from(doc.querySelectorAll('input[type="checkbox"]'));
+        for (const cb of checkboxes) {
+          const text = (cb.parentElement && cb.parentElement.textContent) || '';
+          if (text.includes('海面の波に浮かべる') || text.includes('浮かべる')) {
+            floatCheckbox = cb;
+            break;
+          }
+        }
+
+        // 「空間 X座標」「空間 Y高さ」「空間 Z座標」「向き (度)」のスライダー＆数値欄を検出
+        for (const el of labels) {
+          const txt = el.textContent.trim();
+          const row = el.closest('div') || el.parentElement;
+          if (!row) continue;
+          const inputs = Array.from(row.querySelectorAll('input[type="range"], input[type="number"]'));
+          if (inputs.length === 0) continue;
+
+          if (txt === '空間 X座標' && xInputs.length === 0) xInputs = inputs;
+          if (txt === '空間 Y高さ' && yInputs.length === 0) yInputs = inputs;
+          if (txt === '空間 Z座標' && zInputs.length === 0) zInputs = inputs;
+          if (txt === '向き (度)' && yawInputs.length === 0) yawInputs = inputs;
+        }
+
+        if (floatCheckbox || xInputs.length || yInputs.length || zInputs.length) {
+          return { floatCheckbox, xInputs, yInputs, zInputs, yawInputs };
+        }
+        return null;
+      }
+
+      function setInputValues(inputs, val) {
+        if (!inputs || !inputs.length) return;
+        const strVal = Number(val).toFixed(2);
+        for (const inp of inputs) {
+          if (inp.value !== strVal) {
+            inp.value = strVal;
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            inp.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+        }
+      }
+
+      // 読み込み操作が行われたら着水リスタート
+      document.getElementById('fileInput').addEventListener('change', () => {
+        hasDroppedModel = true;
+        posX = 0;
+        posY = 3.0;
+        posZ = 0;
+        vy = 0;
+      });
+
+      function stepShipDynamics(now) {
+        requestAnimationFrame(stepShipDynamics);
+        const dt = Math.min((now - lastT) / 1000, 0.05);
+        lastT = now;
+        const t = now / 1000;
+
+        try {
+          const win = frame.contentWindow;
+          const doc = frame.contentDocument || (win && win.document);
+          if (!doc) return;
+
+          if (!uiControls) {
+            uiControls = findMapControls(doc);
+          }
+          if (!uiControls) return;
+
+          // マップ側の「海面の波に浮かべる」を強制ONにして波のうねり・ロール/ピッチを有効化
+          if (uiControls.floatCheckbox && !uiControls.floatCheckbox.checked) {
+            uiControls.floatCheckbox.checked = true;
+            uiControls.floatCheckbox.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+
+          // モデル配置検知（クリアボタンが表示されているか、またはドロップ済み）
+          const clearBtnVisible = Array.from(doc.querySelectorAll('button')).some(
+            (b) => b.textContent.includes('配置モデルをクリア') && b.offsetParent !== null
+          );
+          if (!clearBtnVisible && !hasDroppedModel) return;
+
+          // 波面の高さ計算（wave=1.00, chop=1.40, wind=1.15, wdir=35）
+          const dirX = Math.cos(WIND_RAD);
+          const dirZ = Math.sin(WIND_RAD);
+          const p1 = (posX * dirX + posZ * dirZ) * 0.18 + t * 1.61;
+          const p2 = (posX * -dirZ + posZ * dirX) * 0.31 - t * 2.66;
+          const waveY = Math.sin(p1) * 0.55 + Math.cos(p2) * 0.35;
+
+          // 1. 重力と浮力による上下動（着水バウンド＋波乗り）
+          const depth = waveY - posY;
+          const buoyancy = depth > 0 ? depth * BUOYANCY_K : 0;
+          const ay = buoyancy - GRAVITY;
+          vy = (vy + ay * dt) * DAMPING;
+          posY += vy * dt;
+
+          // 2. 波と風（35度方向）に押されて少しずつ漂流・蛇行
+          const wavePush = (0.35 + Math.max(0, Math.sin(p1)) * 0.45);
+          vx = (vx + dirX * wavePush * dt) * 0.96;
+          vz = (vz + dirZ * wavePush * dt) * 0.96;
+          posX += vx * dt;
+          posZ += vz * dt;
+
+          // 画面外へ流れすぎたらゆっくり戻る復元力
+          if (Math.hypot(posX, posZ) > 25) {
+            vx -= posX * 0.02 * dt;
+            vz -= posZ * 0.02 * dt;
+          }
+
+          // 3. 波に押されて船首の向き（ヨー角）が自然に振れる
+          yawDeg = Math.sin(t * 0.7) * 8.5 + Math.cos(t * 0.43) * 4.5;
+
+          // マップ側の座標・向きコントロールへリアルタイム反映
+          setInputValues(uiControls.xInputs, posX);
+          setInputValues(uiControls.yInputs, posY);
+          setInputValues(uiControls.zInputs, posZ);
+          setInputValues(uiControls.yawInputs, yawDeg);
+        } catch (e) {
+          // 初期化中などは待機
+        }
+      }
+
+      requestAnimationFrame(stepShipDynamics);
+    })();
+  </script>
 </body>
 </html>
