@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ocean World GLB Loader</title>
+  <title>Ocean World GLB Viewer</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: sans-serif; }
@@ -11,8 +11,8 @@
     #glb-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: auto; }
     #ui {
       position: fixed; top: 14px; right: 14px; z-index: 10;
-      background: rgba(10, 15, 25, 0.82); color: #fff; padding: 12px 14px;
-      border-radius: 8px; border: 1px solid rgba(255,255,255,0.18);
+      background: rgba(10, 15, 25, 0.85); color: #fff; padding: 12px 14px;
+      border-radius: 8px; border: 1px solid rgba(255,255,255,0.2);
       font-size: 12px; display: flex; flex-direction: column; gap: 8px;
     }
     #ui label.btn {
@@ -45,7 +45,7 @@
     <div class="row"><span>Y</span><input type="range" id="py" min="-20" max="30" step="0.2" value="4.09" /></div>
     <div class="row"><span>Z</span><input type="range" id="pz" min="-50" max="50" step="0.5" value="-3.19" /></div>
     <div class="row"><span>Scale</span><input type="range" id="sc" min="0.1" max="10" step="0.1" value="1" /></div>
-    <div class="row"><label><input type="checkbox" id="bob" checked /> 揺らす</label></div>
+    <div class="row"><label><input type="checkbox" id="bob" /> 波の揺れ</label></div>
   </div>
 
   <script type="module">
@@ -99,17 +99,27 @@
     const loader = new GLTFLoader();
     loader.setDRACOLoader(draco);
 
+    // ワールド座標に固定するルートグループ（カメラを回しても動かない）
+    const worldAnchor = new THREE.Group();
+    worldAnchor.position.set(tx, ty, tz);
+    scene.add(worldAnchor);
+
     let model = null;
-    let basePos = { x: tx, y: ty, z: tz };
     let baseScale = 1;
+
+    function applyModelTransform() {
+      if (!model) return;
+      model.position.set(0, 0, 0);
+      model.scale.set(baseScale, baseScale, baseScale);
+      model.rotation.set(0, 0, 0);
+    }
 
     function loadModel(url) {
       loader.load(url, (gltf) => {
-        if (model) scene.remove(model);
+        if (model) worldAnchor.remove(model);
         model = gltf.scene;
-        model.position.set(basePos.x, basePos.y, basePos.z);
-        model.scale.set(baseScale, baseScale, baseScale);
-        scene.add(model);
+        applyModelTransform();
+        worldAnchor.add(model);
       });
     }
 
@@ -120,16 +130,13 @@
     });
 
     document.getElementById('px').addEventListener('input', (e) => {
-      basePos.x = parseFloat(e.target.value);
-      if (model) model.position.x = basePos.x;
+      worldAnchor.position.x = parseFloat(e.target.value);
     });
     document.getElementById('py').addEventListener('input', (e) => {
-      basePos.y = parseFloat(e.target.value);
-      if (model) model.position.y = basePos.y;
+      worldAnchor.position.y = parseFloat(e.target.value);
     });
     document.getElementById('pz').addEventListener('input', (e) => {
-      basePos.z = parseFloat(e.target.value);
-      if (model) model.position.z = basePos.z;
+      worldAnchor.position.z = parseFloat(e.target.value);
     });
     document.getElementById('sc').addEventListener('input', (e) => {
       baseScale = parseFloat(e.target.value);
@@ -162,10 +169,16 @@
     function animate() {
       requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
-      if (model && bobCheck.checked) {
-        model.position.y = basePos.y + Math.sin(t * 1.8) * 0.25;
-        model.rotation.z = Math.sin(t * 1.3) * 0.04;
-        model.rotation.x = Math.cos(t * 1.5) * 0.03;
+      if (model) {
+        if (bobCheck.checked) {
+          model.position.y = Math.sin(t * 1.8) * 0.25;
+          model.rotation.z = Math.sin(t * 1.3) * 0.04;
+          model.rotation.x = Math.cos(t * 1.5) * 0.03;
+        } else {
+          model.position.y = 0;
+          model.rotation.x = 0;
+          model.rotation.z = 0;
+        }
       }
       controls.update();
       renderer.render(scene, camera);
