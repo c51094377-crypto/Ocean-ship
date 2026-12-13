@@ -99,7 +99,6 @@
     const loader = new GLTFLoader();
     loader.setDRACOLoader(draco);
 
-    // ワールド座標に固定するルートグループ（カメラを回しても動かない）
     const worldAnchor = new THREE.Group();
     worldAnchor.position.set(tx, ty, tz);
     scene.add(worldAnchor);
@@ -107,19 +106,21 @@
     let model = null;
     let baseScale = 1;
 
-    function applyModelTransform() {
-      if (!model) return;
-      model.position.set(0, 0, 0);
-      model.scale.set(baseScale, baseScale, baseScale);
-      model.rotation.set(0, 0, 0);
+    function syncUnderwaterState(root) {
+      if (!root) return;
+      const underWater = camera.position.y < 0;
+      root.visible = !underWater;
     }
 
     function loadModel(url) {
       loader.load(url, (gltf) => {
         if (model) worldAnchor.remove(model);
         model = gltf.scene;
-        applyModelTransform();
+        model.position.set(0, 0, 0);
+        model.scale.set(baseScale, baseScale, baseScale);
+        model.rotation.set(0, 0, 0);
         worldAnchor.add(model);
+        syncUnderwaterState(model);
       });
     }
 
@@ -170,6 +171,7 @@
       requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
       if (model) {
+        syncUnderwaterState(model);
         if (bobCheck.checked) {
           model.position.y = Math.sin(t * 1.8) * 0.25;
           model.rotation.z = Math.sin(t * 1.3) * 0.04;
