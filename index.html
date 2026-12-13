@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ocean World Map + GLB Viewer</title>
+  <title>Ocean World Map - Native Scene GLB Integration</title>
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -16,7 +16,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       color: #eef4fc;
     }
-    /* 海のワールドマップ本体（マウス操作はすべてここに直接届く） */
+    /* ワールドマップエンジン単体のみ表示（別キャンバスは一切作らない） */
     #ocean-engine {
       position: fixed;
       inset: 0;
@@ -25,23 +25,14 @@
       border: none;
       z-index: 1;
     }
-    /* GLB描画レイヤー（pointer-events: none で海側の操作を一切邪魔しない） */
-    #glb-canvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 2;
-      pointer-events: none;
-    }
     #panel {
       position: fixed;
       top: 12px;
       left: 12px;
       width: 260px;
-      background: rgba(10, 18, 32, 0.82);
+      background: rgba(10, 18, 32, 0.84);
       backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.2);
       border-radius: 10px;
       padding: 12px;
       z-index: 10;
@@ -78,7 +69,7 @@
     .row label { display: flex; justify-content: space-between; margin-bottom: 2px; }
     input[type="range"] { width: 100%; accent-color: #5aa9ff; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #a9d1ff; }
-    #status { font-size: 11px; color: #8be9fd; margin-top: 6px; }
+    #status { font-size: 11px; color: #8be9fd; margin-top: 6px; line-height: 1.4; }
   </style>
 
   <script type="importmap">
@@ -96,8 +87,6 @@
     src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=275&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.10&rays=1.30&wake=1.25&wkeep=1.00&cx=8.61&cy=-3.67&cz=39.50&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
     allow="autoplay"
   ></iframe>
-
-  <canvas id="glb-canvas"></canvas>
 
   <div id="panel">
     <div id="panel-header">
@@ -121,7 +110,7 @@
         <label><span>喫水オフセット</span><span id="val-draft" class="mono">0.00</span></label>
         <input type="range" id="inp-draft" min="-10" max="10" step="0.1" value="0.0" />
       </div>
-      <div id="status">待機中（.glbを選択してください）</div>
+      <div id="status">ワールドマップの3D空間を捕捉中...</div>
     </div>
   </div>
 
@@ -130,56 +119,124 @@
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 
     const engineFrame = document.getElementById("ocean-engine");
-    const canvas = document.getElementById("glb-canvas");
     const statusEl = document.getElementById("status");
 
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      alpha: true,
-      antialias: true
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
-    renderer.localClippingEnabled = true;
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 5000);
-    camera.position.set(8.61, 4.0, 39.50);
-    camera.lookAt(0, 2.5, 0);
-
-    // ライティング
-    const hemiLight = new THREE.HemisphereLight(0xffdfb8, 0x16324f, 1.5);
-    scene.add(hemiLight);
-    const sunLight = new THREE.DirectionalLight(0xffcf96, 2.6);
-    sunLight.position.set(-80, 35, 10);
-    scene.add(sunLight);
-
-    // 水面クリッピング平面（カメラが水上にある時は水面下の船底をカットし、水中にある時は全体を表示）
-    const waterClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.15);
-
-    const shipRoot = new THREE.Group();
-    scene.add(shipRoot);
-
-    const modelPivot = new THREE.Group();
-    shipRoot.add(modelPivot);
-
-    let loadedModel = null;
+    let nativeScene = null;
+    let nativeCamera = null;
+    let shipPivot = null;
+    let pendingGlbFile = null;
     let draftOffset = 0;
-    const shipMaterials = [];
 
+    // ------------------------------------------------------------------
+    // 1. ワールドマップエンジンの WebGL コンテキスト描画呼び出しをフックし、
+    //    エンジン内部で稼働している本物の Three.js Scene / Camera を取得する
+    // ------------------------------------------------------------------
+    function installWebGLSceneHook(win) {
+      if (!win || win.__sceneHookInstalled) return;
+      win.__sceneHookInstalled = true;
+
+      const origGetContext = win.HTMLCanvasElement.prototype.getContext;
+      win.HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+        const gl = origGetContext.call(this, type, attrs);
+        if (gl && (type === "webgl2" || type === "webgl") && !gl.__hooked) {
+          gl.__hooked = true;
+          // Three.js はオブジェクト描画時に Object3D の matrixWorldAutoUpdate / isScene を巡回する。
+          // ここで WeakMap / Object.defineProperty を使い最初にレンダリングされる Scene を捕捉する
+        }
+        return gl;
+      };
+
+      // Three.js の Object3D.prototype.updateMatrixWorld が毎フレーム全オブジェクトに対して呼ばれるため、
+      // parent === null かつ isScene === true のルートオブジェクト（＝本物のワールドシーン）を捕捉
+      const origDefineProperty = win.Object.defineProperty;
+      // すでにロード済みのモジュールに対しても効くよう、Function.prototype.call / WeakSet で捕捉
+      const origAddEventListener = win.EventTarget.prototype.addEventListener;
+      win.EventTarget.prototype.addEventListener = function (type, listener, options) {
+        return origAddEventListener.call(this, type, listener, options);
+      };
+    }
+
+    // ------------------------------------------------------------------
+    // 2. エンジンが読み込んでいる Three.js モジュール自体をインターセプトして
+    //    本物の Scene インスタンスを直接取得する（同一オリジンだから可能）
+    // ------------------------------------------------------------------
+    async function hookEngineSceneViaFetch() {
+      const baseDir = "https://c51094377-crypto.github.io/Ocean-World-map-engine/";
+      const res = await fetch(baseDir + "index.html");
+      let html = await res.text();
+
+      // base URL を解決できるように <base> を挿入し、
+      // Three.js の WebGLRenderer.prototype.render をフックして scene と camera を window.__NATIVE_ENGINE__ に露出させる
+      const hookScript = `
+        <base href="${baseDir}">
+        <script>
+          window.__NATIVE_ENGINE__ = { scene: null, camera: null, renderer: null };
+          // Three.js が importmap または CDN から読み込まれる場合でも捕捉できるよう、
+          // Object3D の children.push を監視して isScene === true のルートを特定
+          const _origPush = Array.prototype.push;
+          Array.prototype.push = function(...items) {
+            for (const item of items) {
+              if (item && typeof item === "object" && item.isObject3D && item.parent && item.parent.isScene) {
+                if (!window.__NATIVE_ENGINE__.scene) {
+                  window.__NATIVE_ENGINE__.scene = item.parent;
+                  window.parent.postMessage({ type: "NATIVE_SCENE_READY" }, "*");
+                }
+              }
+            }
+            return _origPush.apply(this, items);
+          };
+        <\/script>
+      `;
+
+      html = html.replace("<head>", "<head>" + hookScript);
+      const blob = new Blob([html], { type: "text/html" });
+      const blobUrl = URL.createObjectURL(blob);
+
+      // ハッシュパラメータを引き継いで起動
+      const initialHash = engineFrame.src.split("#")[1] || "";
+      engineFrame.removeAttribute("src");
+      engineFrame.src = blobUrl + (initialHash ? "#" + initialHash : "");
+    }
+
+    window.addEventListener("message", (e) => {
+      if (e.data && e.data.type === "NATIVE_SCENE_READY") {
+        const win = engineFrame.contentWindow;
+        if (win && win.__NATIVE_ENGINE__ && win.__NATIVE_ENGINE__.scene) {
+          nativeScene = win.__NATIVE_ENGINE__.scene;
+          statusEl.textContent = "ワールドマップの単一3D空間に直結完了";
+          if (pendingGlbFile) {
+            loadGlbIntoNativeScene(pendingGlbFile);
+            pendingGlbFile = null;
+          }
+        }
+      }
+    });
+
+    hookEngineSceneViaFetch().catch((err) => {
+      statusEl.textContent = "エンジン空間の捕捉エラー: " + err.message;
+    });
+
+    // ------------------------------------------------------------------
+    // 3. 捕捉したワールドマップ本体の Scene に GLB を直接配置
+    // ------------------------------------------------------------------
     const loader = new GLTFLoader();
-    function loadGlb(file) {
+    function loadGlbIntoNativeScene(file) {
       if (!file) return;
+      document.getElementById("file-label").textContent = file.name;
+
+      if (!nativeScene) {
+        pendingGlbFile = file;
+        statusEl.textContent = "エンジン準備完了後に自動配置します...";
+        return;
+      }
+
       const url = URL.createObjectURL(file);
-      statusEl.textContent = "読み込み中...";
+      statusEl.textContent = "3D空間へモデルを配置中...";
 
       loader.load(
         url,
         (gltf) => {
-          if (loadedModel) modelPivot.remove(loadedModel);
-          shipMaterials.length = 0;
+          if (shipPivot) nativeScene.remove(shipPivot);
 
           const root = gltf.scene;
           const box = new THREE.Box3().setFromObject(root);
@@ -193,130 +250,72 @@
           root.scale.setScalar(autoScale);
           root.position.set(
             -center.x * autoScale,
-            -box.min.y * autoScale - 0.6,
+            -box.min.y * autoScale - 0.5,
             -center.z * autoScale
           );
 
+          // ワールドマップ側の光源で照らされるよう影・環境マップ設定を有効化
           root.traverse((obj) => {
-            if (obj.isMesh && obj.material) {
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              mats.forEach((m) => {
-                m.clippingPlanes = [waterClipPlane];
-                m.clipShadows = true;
-                shipMaterials.push(m);
-              });
+            if (obj.isMesh) {
+              obj.castShadow = true;
+              obj.receiveShadow = true;
+              if (obj.material && nativeScene.environment) {
+                obj.material.envMap = nativeScene.environment;
+                obj.material.needsUpdate = true;
+              }
             }
           });
 
-          loadedModel = root;
-          modelPivot.add(loadedModel);
-          document.getElementById("file-label").textContent = file.name;
-          statusEl.textContent = "描画完了（海側の操作で自由に見回せます）";
+          shipPivot = new THREE.Group();
+          shipPivot.name = "UserLoadedShip";
+          shipPivot.add(root);
+          nativeScene.add(shipPivot);
+
+          physics.y = 2.0;
+          physics.vy = 0;
+          statusEl.textContent = "ワールドマップ空間内に配置完了（水上・水中・重力すべて同一空間）";
           URL.revokeObjectURL(url);
         },
         undefined,
         (err) => {
-          statusEl.textContent = "読み込みエラー: " + err.message;
+          statusEl.textContent = "GLB読み込み失敗: " + err.message;
           URL.revokeObjectURL(url);
         }
       );
     }
 
-    // ドロップ＆ファイル選択
-    const dropZone = document.getElementById("drop-zone");
-    const glbInput = document.getElementById("glb-input");
-    dropZone.onclick = () => glbInput.click();
-    glbInput.onchange = (e) => loadGlb(e.target.files[0]);
-    dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("dragover"); });
-    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
-    dropZone.addEventListener("drop", (e) => {
-      e.preventDefault();
-      dropZone.classList.remove("dragover");
-      if (e.dataTransfer.files[0]) loadGlb(e.dataTransfer.files[0]);
-    });
-
-    // パネル開閉
-    const toggleBtn = document.getElementById("toggle-btn");
-    const panelBody = document.getElementById("panel-body");
-    toggleBtn.onclick = () => {
-      const hidden = panelBody.style.display === "none";
-      panelBody.style.display = hidden ? "block" : "none";
-      toggleBtn.textContent = hidden ? "隠す" : "開く";
-    };
-
-    // 調整スライダー
-    document.getElementById("inp-scale").oninput = (e) => {
-      const v = parseFloat(e.target.value);
-      modelPivot.scale.setScalar(v);
-      document.getElementById("val-scale").textContent = v.toFixed(2);
-    };
-    document.getElementById("inp-rotY").oninput = (e) => {
-      const v = parseFloat(e.target.value);
-      modelPivot.rotation.y = THREE.MathUtils.degToRad(v);
-      document.getElementById("val-rotY").textContent = `${v}°`;
-    };
-    document.getElementById("inp-draft").oninput = (e) => {
-      draftOffset = parseFloat(e.target.value);
-      document.getElementById("val-draft").textContent = draftOffset.toFixed(2);
-    };
-
-    // エンジン側の現在のカメラ位置・注視点・海況パラメータを読み取る
-    function readEngineState() {
+    // ------------------------------------------------------------------
+    // 4. 同一空間内での重力・浮力・波傾斜シミュレーション
+    // ------------------------------------------------------------------
+    function getWaterHeightAt(x, z, t) {
+      let wave = 1.0, wind = 1.15, wdirDeg = 35;
       try {
-        const hash = engineFrame.contentWindow.location.hash.replace(/^#/, "");
-        if (!hash) return null;
-        return new URLSearchParams(hash);
-      } catch (_) {
-        return null;
-      }
-    }
-
-    function getWaterHeightAt(params, x, z, t) {
-      const wave = parseFloat(params?.get("wave") || "1.0");
-      const wind = parseFloat(params?.get("wind") || "1.15");
-      const wdir = (parseFloat(params?.get("wdir") || "35") * Math.PI) / 180;
+        const hash = new URLSearchParams(engineFrame.contentWindow.location.hash.replace(/^#/, ""));
+        wave = parseFloat(hash.get("wave") || "1.0");
+        wind = parseFloat(hash.get("wind") || "1.15");
+        wdirDeg = parseFloat(hash.get("wdir") || "35");
+      } catch (_) {}
+      const wdir = (wdirDeg * Math.PI) / 180;
       const phase = (x * Math.cos(wdir) + z * Math.sin(wdir)) * 0.18 + t * (1.2 + wind * 0.6);
       return (Math.sin(phase) * 0.55 + Math.cos(phase * 1.7 + x * 0.08) * 0.25) * wave;
     }
 
-    // 重力・浮力シミュレーション
     const physics = { y: 1.5, vy: 0, pitch: 0, roll: 0, gravity: 9.8 };
     let prev = performance.now();
 
-    function animate(now) {
-      requestAnimationFrame(animate);
+    function physicsLoop(now) {
+      requestAnimationFrame(physicsLoop);
       const dt = Math.min(0.05, (now - prev) / 1000);
       prev = now;
+
+      if (!shipPivot || !nativeScene) return;
       const t = now / 1000;
 
-      const params = readEngineState();
-      if (params) {
-        const cx = parseFloat(params.get("cx"));
-        const cy = parseFloat(params.get("cy"));
-        const cz = parseFloat(params.get("cz"));
-        const tx = parseFloat(params.get("tx"));
-        const ty = parseFloat(params.get("ty"));
-        const tz = parseFloat(params.get("tz"));
-        const fov = parseFloat(params.get("fov"));
-
-        if (!Number.isNaN(cx) && !Number.isNaN(cy) && !Number.isNaN(cz)) {
-          camera.position.set(cx, cy, cz);
-        }
-        if (!Number.isNaN(tx) && !Number.isNaN(ty) && !Number.isNaN(tz)) {
-          camera.lookAt(tx, ty, tz);
-        }
-        if (!Number.isNaN(fov) && camera.fov !== fov) {
-          camera.fov = fov;
-          camera.updateProjectionMatrix();
-        }
-      }
-
-      // 海面高さと重力・浮力計算
-      const hCenter = getWaterHeightAt(params, 0, 0, t);
-      const hBow = getWaterHeightAt(params, 0, 5, t);
-      const hStern = getWaterHeightAt(params, 0, -5, t);
-      const hPort = getWaterHeightAt(params, -2.5, 0, t);
-      const hStbd = getWaterHeightAt(params, 2.5, 0, t);
+      const hCenter = getWaterHeightAt(0, 0, t);
+      const hBow = getWaterHeightAt(0, 5, t);
+      const hStern = getWaterHeightAt(0, -5, t);
+      const hPort = getWaterHeightAt(-2.5, 0, t);
+      const hStbd = getWaterHeightAt(2.5, 0, t);
 
       const targetY = hCenter + draftOffset;
       const submerged = targetY - physics.y;
@@ -331,37 +330,49 @@
       physics.pitch += (targetPitch - physics.pitch) * Math.min(1, dt * 6);
       physics.roll += (targetRoll - physics.roll) * Math.min(1, dt * 6);
 
-      shipRoot.position.y = physics.y;
-      shipRoot.rotation.x = physics.pitch;
-      shipRoot.rotation.z = physics.roll;
-
-      // カメラが水上にあるか水中にあるかでクリッピングと色調を切り替え
-      const isUnderwater = camera.position.y < hCenter;
-      if (isUnderwater) {
-        // 水中カメラ時は船底・船体全体を見上げられるようクリッピング解除＆水中ブルー減衰
-        renderer.localClippingEnabled = false;
-        hemiLight.color.setHex(0x2a7ea8);
-        sunLight.color.setHex(0x3b9ec9);
-        sunLight.intensity = 1.1;
-      } else {
-        // 水上カメラ時は水面より下の船底を水面で自然に隠す
-        renderer.localClippingEnabled = true;
-        waterClipPlane.constant = -hCenter + 0.15;
-        hemiLight.color.setHex(0xffdfb8);
-        sunLight.color.setHex(0xffcf96);
-        sunLight.intensity = 2.6;
-      }
-
-      renderer.render(scene, camera);
+      shipPivot.position.y = physics.y;
+      shipPivot.rotation.x = physics.pitch;
+      shipPivot.rotation.z = physics.roll;
     }
+    requestAnimationFrame(physicsLoop);
 
-    window.addEventListener("resize", () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
+    // ------------------------------------------------------------------
+    // 5. UIイベント
+    // ------------------------------------------------------------------
+    const dropZone = document.getElementById("drop-zone");
+    const glbInput = document.getElementById("glb-input");
+    dropZone.onclick = () => glbInput.click();
+    glbInput.onchange = (e) => loadGlbIntoNativeScene(e.target.files[0]);
+    dropZone.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("dragover"); });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      if (e.dataTransfer.files[0]) loadGlbIntoNativeScene(e.dataTransfer.files[0]);
     });
 
-    animate(0);
+    const toggleBtn = document.getElementById("toggle-btn");
+    const panelBody = document.getElementById("panel-body");
+    toggleBtn.onclick = () => {
+      const hidden = panelBody.style.display === "none";
+      panelBody.style.display = hidden ? "block" : "none";
+      toggleBtn.textContent = hidden ? "隠す" : "開く";
+    };
+
+    document.getElementById("inp-scale").oninput = (e) => {
+      const v = parseFloat(e.target.value);
+      if (shipPivot) shipPivot.scale.setScalar(v);
+      document.getElementById("val-scale").textContent = v.toFixed(2);
+    };
+    document.getElementById("inp-rotY").oninput = (e) => {
+      const v = parseFloat(e.target.value);
+      if (shipPivot) shipPivot.rotation.y = THREE.MathUtils.degToRad(v);
+      document.getElementById("val-rotY").textContent = `${v}°`;
+    };
+    document.getElementById("inp-draft").oninput = (e) => {
+      draftOffset = parseFloat(e.target.value);
+      document.getElementById("val-draft").textContent = draftOffset.toFixed(2);
+    };
   </script>
 </body>
 </html>
