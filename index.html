@@ -3,57 +3,43 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GLB Viewer with Ocean World Map</title>
+  <title>Ocean World + GLB Loader</title>
   <style>
-    * {
-      box-sizing: border-box;
-    }
-    body, html {
+    html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
+      background: #000;
       font-family: sans-serif;
     }
-    /* 背景マップ（Ocean-World-map-engine） */
-    #map-bg {
-      position: fixed;
-      top: 0;
-      left: 0;
+    #engine-container {
       width: 100%;
       height: 100%;
-      border: none;
-      z-index: 1;
+      position: relative;
     }
-    /* 手前の3Dモデル描画用キャンバス */
-    #gl-container {
+    #glb-control-panel {
       position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 2;
-    }
-    /* 操作UI */
-    #ui {
-      position: fixed;
-      top: 16px;
+      bottom: 16px;
       left: 16px;
-      z-index: 10;
-      background: rgba(15, 23, 42, 0.75);
+      z-index: 9999;
+      background: rgba(10, 20, 30, 0.8);
       backdrop-filter: blur(8px);
-      padding: 12px 16px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
       border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.15);
+      padding: 12px 16px;
       color: #fff;
       font-size: 13px;
-      line-height: 1.5;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.5);
     }
-    input[type="file"] {
-      color: #fff;
-      margin-top: 8px;
+    #glb-control-panel label {
       display: block;
+      margin-bottom: 6px;
+      font-weight: bold;
+    }
+    #glb-control-panel input[type="file"] {
+      color: #fff;
       font-size: 12px;
     }
     .row {
@@ -62,150 +48,146 @@
       gap: 8px;
       align-items: center;
     }
-    button {
-      background: #2563eb;
+    input[type="number"] {
+      width: 60px;
+      background: rgba(255,255,255,0.15);
+      border: 1px solid rgba(255,255,255,0.3);
       color: #fff;
-      border: none;
-      padding: 5px 10px;
-      border-radius: 6px;
-      cursor: pointer;
-      font-size: 12px;
-    }
-    button:hover {
-      background: #1d4ed8;
+      border-radius: 4px;
+      padding: 2px 6px;
     }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
-      }
-    }
-  </script>
 </head>
 <body>
-  <!-- 指定されたOcean World Map Engineを背景に配置 -->
-  <iframe
-    id="map-bg"
-    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-    allow="autoplay; fullscreen"
-  ></iframe>
+  <div id="engine-container"></div>
 
-  <!-- GLB描画レイヤー -->
-  <div id="gl-container"></div>
-
-  <!-- コントロールパネル -->
-  <div id="ui">
-    <div><strong>GLB 3Dビューアー</strong></div>
-    <div>ファイル選択 または 画面へドラッグ＆ドロップ</div>
-    <input type="file" id="fileInput" accept=".glb,.gltf" />
+  <div id="glb-control-panel">
+    <label>🌍 ワールド空間にGLBを配置（ドロップまたは選択）</label>
+    <input type="file" id="glbInput" accept=".glb,.gltf" />
     <div class="row">
-      <button id="toggleMode">操作切替: モデル操作中</button>
+      <span>スケール:</span>
+      <input type="number" id="modelScale" value="1.0" step="0.1" min="0.01" />
+      <span>高さ(Y):</span>
+      <input type="number" id="modelY" value="-14.32" step="0.5" />
     </div>
   </div>
 
   <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    const ENGINE_BASE = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/';
+    const WORLD_HASH = '#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
 
-    const container = document.getElementById('gl-container');
-
-    // 1. シーン（背景は透過させて下のマップを見せる）
-    const scene = new THREE.Scene();
-
-    // 2. カメラ（背景マップのFOV 55.0に合わせる）
-    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1000);
-    camera.position.set(0, 1.5, 4);
-
-    // 3. レンダラー（alpha: true で背景透過、ACESトーンマッピングで色味を統一）
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
-    container.appendChild(renderer.domElement);
-
-    // 4. カメラ操作
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-
-    // 5. ライティング（夕暮れ・海の反射光になじむ色調）
-    const hemiLight = new THREE.HemisphereLight(0xffeeb1, 0x1e3a5f, 1.4);
-    scene.add(hemiLight);
-
-    const sunLight = new THREE.DirectionalLight(0xffd2a1, 2.5);
-    sunLight.position.set(-5, 6, -4);
-    scene.add(sunLight);
-
-    // 6. GLB読み込み処理
-    const loader = new GLTFLoader();
-    let currentModel = null;
-
-    function loadModel(url) {
-      loader.load(
-        url,
-        (gltf) => {
-          if (currentModel) scene.remove(currentModel);
-          currentModel = gltf.scene;
-
-          // サイズと位置を自動調整
-          const box = new THREE.Box3().setFromObject(currentModel);
-          const center = box.getCenter(new THREE.Vector3());
-          const size = box.getSize(new THREE.Vector3());
-          const maxDim = Math.max(size.x, size.y, size.z);
-          const scale = 2.2 / maxDim;
-
-          currentModel.scale.setScalar(scale);
-          currentModel.position.sub(center.multiplyScalar(scale));
-
-          scene.add(currentModel);
-        },
-        undefined,
-        (error) => console.error('GLB読み込みエラー:', error)
-      );
+    // URLハッシュを現在のページにも反映してエンジンのワールドパラメータを有効化
+    if (!window.location.hash) {
+      history.replaceState(null, '', WORLD_HASH);
     }
 
-    // リポジトリ内のGLBを初期表示する場合はコメント解除
-    // loadModel('./model.glb');
+    async function bootWorldEngine() {
+      // 1. ワールド空間エンジンのソースを取得して現在のドキュメント空間に展開
+      const res = await fetch(ENGINE_BASE);
+      let html = await res.text();
 
-    // 7. ファイル選択・ドラッグ＆ドロップ
-    document.getElementById('fileInput').addEventListener('change', (e) => {
+      // 相対パスを絶対パスに解決
+      html = html.replace(/(href|src)="((?!https?:|\/\/|data:|#)[^"]+)"/g, `$1="${ENGINE_BASE}$2"`);
+
+      // DOMParserで解析し、Three.jsのシーン変数へアクセスできるようフックを注入
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(html, 'text/html');
+
+      // スタイルを移植
+      doc.querySelectorAll('style, link[rel="stylesheet"]').forEach(el => {
+        document.head.appendChild(el.cloneNode(true));
+      });
+
+      // コンテナ内にエンジンのDOMを配置
+      const container = document.getElementById('engine-container');
+      container.innerHTML = doc.body.innerHTML;
+
+      // スクリプトを実行（moduleスクリプト内のscene/THREEを外部公開するラッパー付き）
+      const scripts = doc.querySelectorAll('script');
+      for (const oldScript of scripts) {
+        if (oldScript.type === 'importmap') {
+          const mapScript = document.createElement('script');
+          mapScript.type = 'importmap';
+          mapScript.textContent = oldScript.textContent;
+          document.head.appendChild(mapScript);
+          continue;
+        }
+
+        const newScript = document.createElement('script');
+        if (oldScript.type) newScript.type = oldScript.type;
+
+        if (oldScript.src) {
+          newScript.src = oldScript.src;
+        } else {
+          // エンジン内のThree.jsシーンインスタンスをwindow.__WORLD__に公開
+          let code = oldScript.textContent;
+          code = code.replace(
+            /(const|let|var)\s+scene\s*=\s*new\s+THREE\.Scene\(\)/,
+            '$1 scene = window.__WORLD_SCENE__ = new THREE.Scene(); window.__THREE__ = THREE;'
+          );
+          newScript.textContent = code;
+        }
+        document.body.appendChild(newScript);
+      }
+    }
+
+    await bootWorldEngine();
+
+    // 2. ワールドのThree.jsシーンにGLBを読み込んで配置する処理
+    let loadedModel = null;
+
+    async function spawnGLBInWorld(url) {
+      // エンジンのシーン初期化完了を待機
+      while (!window.__WORLD_SCENE__ || !window.__THREE__) {
+        await new Promise(r => setTimeout(r, 100));
+      }
+
+      const THREE = window.__THREE__;
+      const scene = window.__WORLD_SCENE__;
+
+      // エンジンと同じバージョンのGLTFLoaderを動的インポート
+      const { GLTFLoader } = await import('https://unpkg.com/three@0.170.0/examples/jsm/loaders/GLTFLoader.js');
+      const loader = new GLTFLoader();
+
+      loader.load(url, (gltf) => {
+        if (loadedModel) scene.remove(loadedModel);
+        loadedModel = gltf.scene;
+
+        // URLパラメータの注視点 (tx=0.19, ty=-14.32, tz=4.05) を基準にワールド空間へ配置
+        const scale = parseFloat(document.getElementById('modelScale').value) || 1.0;
+        const posY = parseFloat(document.getElementById('modelY').value) ?? -14.32;
+
+        loadedModel.scale.setScalar(scale);
+        loadedModel.position.set(0.19, posY, 4.05);
+
+        // 影や環境反射を有効化
+        loadedModel.traverse((child) => {
+          if (child.isMesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+
+        scene.add(loadedModel);
+      });
+    }
+
+    // UIイベント（スケール・高さのリアルタイム変更）
+    document.getElementById('modelScale').addEventListener('input', (e) => {
+      if (loadedModel) loadedModel.scale.setScalar(parseFloat(e.target.value) || 1.0);
+    });
+    document.getElementById('modelY').addEventListener('input', (e) => {
+      if (loadedModel) loadedModel.position.y = parseFloat(e.target.value) || 0;
+    });
+
+    // ファイル選択対応
+    document.getElementById('glbInput').addEventListener('change', (e) => {
       const file = e.target.files[0];
-      if (file) loadModel(URL.createObjectURL(file));
+      if (file) spawnGLBInWorld(URL.createObjectURL(file));
     });
 
-    window.addEventListener('dragover', (e) => e.preventDefault());
-    window.addEventListener('drop', (e) => {
-      e.preventDefault();
-      const file = e.dataTransfer.files[0];
-      if (file) loadModel(URL.createObjectURL(file));
-    });
-
-    // 8. マウス操作の対象切替（モデル視点操作 ⇔ 背景の海マップ視点操作）
-    const toggleBtn = document.getElementById('toggleMode');
-    let controlModel = true;
-    toggleBtn.addEventListener('click', () => {
-      controlModel = !controlModel;
-      container.style.pointerEvents = controlModel ? 'auto' : 'none';
-      toggleBtn.textContent = controlModel ? '操作切替: モデル操作中' : '操作切替: 背景マップ操作中';
-    });
-
-    // 9. リサイズ対応
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
-    // 10. 描画ループ
-    function animate() {
-      requestAnimationFrame(animate);
-      controls.update();
-      renderer.render(scene, camera);
-    }
-    animate();
+    // ★リポジトリ内のGLBを初期配置したい場合はコメントを外す
+    // spawnGLBInWorld('./model.glb');
   </script>
 </body>
 </html>
