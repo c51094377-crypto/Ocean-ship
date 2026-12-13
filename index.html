@@ -2,190 +2,217 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ocean World GLB Viewer</title>
+  <title>Ocean Voyage Simulator Controller</title>
   <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: sans-serif; }
-    #ocean-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: none; z-index: 1; }
-    #glb-canvas { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: auto; }
-    #ui {
-      position: fixed; top: 14px; right: 14px; z-index: 10;
-      background: rgba(10, 15, 25, 0.85); color: #fff; padding: 12px 14px;
-      border-radius: 8px; border: 1px solid rgba(255,255,255,0.2);
-      font-size: 12px; display: flex; flex-direction: column; gap: 8px;
-    }
-    #ui label.btn {
-      background: #2563eb; color: #fff; padding: 7px 10px; border-radius: 6px;
-      text-align: center; cursor: pointer; font-weight: bold;
-    }
-    #ui input[type="file"] { display: none; }
-    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .row input[type="range"] { width: 110px; }
+    body { margin: 0; font-family: sans-serif; background: #0b1320; color: #eef2f7; display: flex; height: 100vh; }
+    #hud { width: 320px; padding: 16px; box-sizing: border-box; background: rgba(12, 20, 34, 0.95); border-right: 1px solid #233554; overflow-y: auto; }
+    #stage { flex: 1; position: relative; }
+    iframe { width: 100%; height: 100%; border: none; }
+    .row { margin-bottom: 12px; }
+    label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
+    button { padding: 6px 10px; margin-right: 6px; cursor: pointer; background: #1d3b66; color: #fff; border: 1px solid #3b69a8; border-radius: 4px; }
+    .mono { font-family: monospace; font-size: 12px; color: #9ec5ff; }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
-      }
-    }
-  </script>
 </head>
 <body>
-  <iframe id="ocean-frame"></iframe>
-  <canvas id="glb-canvas"></canvas>
+  <div id="hud">
+    <h3>航海コントロール</h3>
 
-  <div id="ui">
-    <label class="btn">
-      GLBを読み込む
-      <input type="file" id="glb-file" accept=".glb,.gltf" />
-    </label>
-    <div class="row"><span>X</span><input type="range" id="px" min="-50" max="50" step="0.5" value="0.94" /></div>
-    <div class="row"><span>Y</span><input type="range" id="py" min="-20" max="30" step="0.2" value="4.09" /></div>
-    <div class="row"><span>Z</span><input type="range" id="pz" min="-50" max="50" step="0.5" value="-3.19" /></div>
-    <div class="row"><span>Scale</span><input type="range" id="sc" min="0.1" max="10" step="0.1" value="1" /></div>
-    <div class="row"><label><input type="checkbox" id="bob" /> 波の揺れ</label></div>
+    <div class="row">
+      <button id="btn-throttle-up">増速 (+)</button>
+      <button id="btn-throttle-down">減速 (-)</button>
+      <button id="btn-stop">停止</button>
+    </div>
+
+    <div class="row">
+      <button id="btn-port">左舵 (Port)</button>
+      <button id="btn-center">舵中央</button>
+      <button id="btn-stbd">右舵 (Stbd)</button>
+    </div>
+
+    <div class="row">
+      <label><span>時刻 (time)</span><span id="val-time" class="mono">16.20</span></label>
+      <input id="inp-time" type="range" min="0" max="24" step="0.05" value="16.20" style="width:100%" />
+    </div>
+
+    <div class="row">
+      <label><span>風速 (wind)</span><span id="val-wind" class="mono">1.15</span></label>
+      <input id="inp-wind" type="range" min="0" max="3" step="0.05" value="1.15" style="width:100%" />
+    </div>
+
+    <hr style="border-color:#233554" />
+    <div class="mono" id="telemetry"></div>
   </div>
 
-  <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+  <div id="stage">
+    <iframe id="engine-frame" allow="autoplay"></iframe>
+  </div>
 
-    const WORLD_URL = "https://c51094377-crypto.github.io/Ocean/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=1.00&atmo=1.00&cloud=0.26&cdens=0.25&cspeed=2.2&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&cx=41.63&cy=5.46&cz=12.58&tx=0.94&ty=4.09&tz=-3.19&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3";
+  <script>
+    const BASE_URL = "https://c51094377-crypto.github.io/Ocean-World-map-engine/";
 
-    const parsed = new URL(WORLD_URL);
-    const params = new URLSearchParams(parsed.hash.slice(1));
+    // ベースとなるパラメータ（共有されたURLの値を初期値に設定）
+    const state = {
+      mode: "world",
+      q: "Auto",
+      time: 16.20,
+      az: 275,
+      mphase: 0.88,
+      stars: 2.50,
+      vol: 0.70,
+      atmo: 1.00,
+      cloud: 0.44,
+      cdens: 1.25,
+      cspeed: 1.0,
+      wind: 1.15,
+      wdir: 35,
+      wave: 1.00,
+      chop: 1.40,
+      foam: 1.20,
+      clarity: 0.10,
+      rays: 1.30,
+      wake: 1.25,
+      wkeep: 1.00,
+      cx: 8.61,
+      cy: -3.67,
+      cz: 39.50,
+      tx: 0.00,
+      ty: 2.50,
+      tz: 0.00,
+      dpr: 1.50,
+      tm: "aces",
+      exp: 1.05,
+      fov: 55.0,
+      pano: 3,
 
-    const iframe = document.getElementById('ocean-frame');
-    iframe.src = WORLD_URL;
+      // 航海シミュレーター側の船体状態
+      shipX: 0.0,
+      shipZ: 0.0,
+      headingDeg: 0.0, // 0 = 北(+Z or -Zはエンジン座標系に合わせて調整)
+      rudderDeg: 0.0,
+      speed: 0.0       // 単位/秒
+    };
 
-    const cx = parseFloat(params.get('cx')) || 41.63;
-    const cy = parseFloat(params.get('cy')) || 5.46;
-    const cz = parseFloat(params.get('cz')) || 12.58;
-    const tx = parseFloat(params.get('tx')) || 0.94;
-    const ty = parseFloat(params.get('ty')) || 4.09;
-    const tz = parseFloat(params.get('tz')) || -3.19;
-    const fov = parseFloat(params.get('fov')) || 55.0;
-    const exp = parseFloat(params.get('exp')) || 1.05;
-    const az = parseFloat(params.get('az')) || 215;
+    const frame = document.getElementById("engine-frame");
+    const telemetry = document.getElementById("telemetry");
 
-    const canvas = document.getElementById('glb-canvas');
-    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = exp;
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(fov, window.innerWidth / window.innerHeight, 0.1, 3000);
-    camera.position.set(cx, cy, cz);
-
-    const controls = new OrbitControls(camera, canvas);
-    controls.target.set(tx, ty, tz);
-    controls.enableDamping = true;
-    controls.update();
-
-    scene.add(new THREE.HemisphereLight(0x9ab6dc, 0x1e293b, 1.2));
-    const sun = new THREE.DirectionalLight(0xffcf9e, 3.0);
-    const azRad = THREE.MathUtils.degToRad(az);
-    sun.position.set(Math.sin(azRad) * 60, 25, Math.cos(azRad) * 60);
-    scene.add(sun);
-
-    const draco = new DRACOLoader();
-    draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
-    const loader = new GLTFLoader();
-    loader.setDRACOLoader(draco);
-
-    const worldAnchor = new THREE.Group();
-    worldAnchor.position.set(tx, ty, tz);
-    scene.add(worldAnchor);
-
-    let model = null;
-    let baseScale = 1;
-
-    function syncUnderwaterState(root) {
-      if (!root) return;
-      const underWater = camera.position.y < 0;
-      root.visible = !underWater;
-    }
-
-    function loadModel(url) {
-      loader.load(url, (gltf) => {
-        if (model) worldAnchor.remove(model);
-        model = gltf.scene;
-        model.position.set(0, 0, 0);
-        model.scale.set(baseScale, baseScale, baseScale);
-        model.rotation.set(0, 0, 0);
-        worldAnchor.add(model);
-        syncUnderwaterState(model);
+    function buildEngineUrl() {
+      const params = new URLSearchParams({
+        mode: state.mode,
+        q: state.q,
+        time: Number(state.time).toFixed(2),
+        az: Number(state.az).toFixed(0),
+        mphase: Number(state.mphase).toFixed(2),
+        stars: Number(state.stars).toFixed(2),
+        vol: Number(state.vol).toFixed(2),
+        atmo: Number(state.atmo).toFixed(2),
+        cloud: Number(state.cloud).toFixed(2),
+        cdens: Number(state.cdens).toFixed(2),
+        cspeed: Number(state.cspeed).toFixed(2),
+        wind: Number(state.wind).toFixed(2),
+        wdir: Number(state.wdir).toFixed(0),
+        wave: Number(state.wave).toFixed(2),
+        chop: Number(state.chop).toFixed(2),
+        foam: Number(state.foam).toFixed(2),
+        clarity: Number(state.clarity).toFixed(2),
+        rays: Number(state.rays).toFixed(2),
+        wake: Number(state.wake).toFixed(2),
+        wkeep: Number(state.wkeep).toFixed(2),
+        cx: Number(state.cx).toFixed(2),
+        cy: Number(state.cy).toFixed(2),
+        cz: Number(state.cz).toFixed(2),
+        tx: Number(state.tx).toFixed(2),
+        ty: Number(state.ty).toFixed(2),
+        tz: Number(state.tz).toFixed(2),
+        dpr: Number(state.dpr).toFixed(2),
+        tm: state.tm,
+        exp: Number(state.exp).toFixed(2),
+        fov: Number(state.fov).toFixed(1),
+        pano: String(state.pano)
       });
+      return `${BASE_URL}#${params.toString()}`;
     }
 
-    document.getElementById('glb-file').addEventListener('change', (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      loadModel(URL.createObjectURL(f));
-    });
+    function syncCameraToShip() {
+      // 船の進行方向に合わせて注視点(tx, tz)とカメラ(cx, cz)をオフセット追従
+      const rad = (state.headingDeg * Math.PI) / 180;
+      const forwardX = Math.sin(rad);
+      const forwardZ = Math.cos(rad);
 
-    document.getElementById('px').addEventListener('input', (e) => {
-      worldAnchor.position.x = parseFloat(e.target.value);
-    });
-    document.getElementById('py').addEventListener('input', (e) => {
-      worldAnchor.position.y = parseFloat(e.target.value);
-    });
-    document.getElementById('pz').addEventListener('input', (e) => {
-      worldAnchor.position.z = parseFloat(e.target.value);
-    });
-    document.getElementById('sc').addEventListener('input', (e) => {
-      baseScale = parseFloat(e.target.value);
-      if (model) model.scale.set(baseScale, baseScale, baseScale);
-    });
+      state.tx = state.shipX + forwardX * 6.0;
+      state.tz = state.shipZ + forwardZ * 6.0;
 
-    let lastSync = 0;
-    controls.addEventListener('change', () => {
-      const now = performance.now();
-      if (now - lastSync < 40) return;
-      lastSync = now;
-      params.set('cx', camera.position.x.toFixed(2));
-      params.set('cy', camera.position.y.toFixed(2));
-      params.set('cz', camera.position.z.toFixed(2));
-      params.set('tx', controls.target.x.toFixed(2));
-      params.set('ty', controls.target.y.toFixed(2));
-      params.set('tz', controls.target.z.toFixed(2));
-      iframe.src = `${parsed.origin}${parsed.pathname}#${params.toString()}`;
-    });
+      // 船の後方斜め上から見下ろす位置
+      state.cx = state.shipX - forwardX * 14.0 + 8.61;
+      state.cz = state.shipZ - forwardZ * 14.0 + 12.0;
+    }
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
-    const clock = new THREE.Clock();
-    const bobCheck = document.getElementById('bob');
-
-    function animate() {
-      requestAnimationFrame(animate);
-      const t = clock.getElapsedTime();
-      if (model) {
-        syncUnderwaterState(model);
-        if (bobCheck.checked) {
-          model.position.y = Math.sin(t * 1.8) * 0.25;
-          model.rotation.z = Math.sin(t * 1.3) * 0.04;
-          model.rotation.x = Math.cos(t * 1.5) * 0.03;
-        } else {
-          model.position.y = 0;
-          model.rotation.x = 0;
-          model.rotation.z = 0;
-        }
+    let lastPush = 0;
+    function pushUrlIfNeeded(now, force = false) {
+      if (force || now - lastPush >= 250) {
+        lastPush = now;
+        frame.src = buildEngineUrl();
       }
-      controls.update();
-      renderer.render(scene, camera);
     }
-    animate();
+
+    // 操作ボタン
+    document.getElementById("btn-throttle-up").onclick = () => { state.speed = Math.min(25, state.speed + 2); };
+    document.getElementById("btn-throttle-down").onclick = () => { state.speed = Math.max(-10, state.speed - 2); };
+    document.getElementById("btn-stop").onclick = () => { state.speed = 0; };
+
+    document.getElementById("btn-port").onclick = () => { state.rudderDeg = Math.max(-30, state.rudderDeg - 10); };
+    document.getElementById("btn-center").onclick = () => { state.rudderDeg = 0; };
+    document.getElementById("btn-stbd").onclick = () => { state.rudderDeg = Math.min(30, state.rudderDeg + 10); };
+
+    const inpTime = document.getElementById("inp-time");
+    const valTime = document.getElementById("val-time");
+    inpTime.oninput = () => {
+      state.time = parseFloat(inpTime.value);
+      valTime.textContent = state.time.toFixed(2);
+      pushUrlIfNeeded(performance.now(), true);
+    };
+
+    const inpWind = document.getElementById("inp-wind");
+    const valWind = document.getElementById("val-wind");
+    inpWind.oninput = () => {
+      state.wind = parseFloat(inpWind.value);
+      valWind.textContent = state.wind.toFixed(2);
+      // 風速に応じて波・白波を連動させる例
+      state.wave = Math.max(0.2, state.wind * 0.87);
+      state.chop = Math.max(0.2, state.wind * 1.2);
+      state.foam = Math.max(0.1, state.wind * 1.05);
+      pushUrlIfNeeded(performance.now(), true);
+    };
+
+    // 初回ロード
+    syncCameraToShip();
+    pushUrlIfNeeded(performance.now(), true);
+
+    // シミュレーションループ（60fpsで船体計算、URL反映はスロットリング）
+    let prev = performance.now();
+    function tick(now) {
+      const dt = Math.min(0.1, (now - prev) / 1000);
+      prev = now;
+
+      // 速度があるときだけ舵で針路が変わる簡易操船モデル
+      const turnRate = (state.rudderDeg * 0.8) * (state.speed / 10);
+      state.headingDeg = (state.headingDeg + turnRate * dt + 360) % 360;
+
+      const rad = (state.headingDeg * Math.PI) / 180;
+      state.shipX += Math.sin(rad) * state.speed * dt;
+      state.shipZ += Math.cos(rad) * state.speed * dt;
+
+      syncCameraToShip();
+      pushUrlIfNeeded(now, false);
+
+      telemetry.innerHTML =
+        `POS: (${state.shipX.toFixed(1)}, ${state.shipZ.toFixed(1)})<br>` +
+        `HDG: ${state.headingDeg.toFixed(1)}° | RUD: ${state.rudderDeg.toFixed(0)}°<br>` +
+        `SPD: ${state.speed.toFixed(1)} kn(sim)`;
+
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
   </script>
 </body>
 </html>
