@@ -3,20 +3,36 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GLB Viewer</title>
+  <title>GLB Viewer with Ocean Map</title>
   <style>
     body {
       margin: 0;
       overflow: hidden;
-      background-color: #1a1a1a;
+      background-color: #000;
       font-family: sans-serif;
+    }
+    /* 背景にOcean-World-map-engineを全画面配置 */
+    #bg-map {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      border: none;
+      z-index: 0;
+    }
+    /* 手前に透明背景のThree.jsキャンバスを重ねる */
+    canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: auto;
     }
     #ui {
       position: absolute;
       top: 16px;
       left: 16px;
       z-index: 10;
-      background: rgba(0, 0, 0, 0.6);
+      background: rgba(0, 0, 0, 0.65);
       padding: 10px 14px;
       border-radius: 8px;
       color: #fff;
@@ -28,7 +44,6 @@
       display: block;
     }
   </style>
-  <!-- CDNからThree.jsを読み込むためのImport Map -->
   <script type="importmap">
     {
       "imports": {
@@ -39,8 +54,14 @@
   </script>
 </head>
 <body>
+  <!-- 指定URL（パラメータ付き）を背景として読み込み -->
+  <iframe
+    id="bg-map"
+    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
+  ></iframe>
+
   <div id="ui">
-    <div>ローカルのGLBファイルを選択、または画面にドロップ</div>
+    <div>GLBファイルを選択、または画面にドロップ</div>
     <input type="file" id="fileInput" accept=".glb,.gltf" />
   </div>
 
@@ -49,37 +70,30 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    // 1. シーン・カメラ・レンダラーの初期設定
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x222222);
 
-    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 1000);
     camera.position.set(0, 1.5, 4);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    // alpha: true でThree.js側を透過させ、後ろのiframeを見せる
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(window.devicePixelRatio);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMappingExposure = 1.05;
     document.body.appendChild(renderer.domElement);
 
-    // 2. カメラ操作（マウスで回転・ズーム・移動）
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
-    // 3. ライティング（環境光 ＋ 平行光源）
-    const ambientLight = new THREE.AmbientLight(0xffffff, 1.2);
-    scene.add(ambientLight);
+    // 夕暮れ（time=16.20）に合わせたライティング
+    const hemiLight = new THREE.HemisphereLight(0xffd2a6, 0x1e3f66, 1.4);
+    scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 2.0);
-    dirLight.position.set(5, 10, 7.5);
-    scene.add(dirLight);
+    const sunLight = new THREE.DirectionalLight(0xffb36b, 2.5);
+    sunLight.position.set(-5, 6, -7);
+    scene.add(sunLight);
 
-    // グリッド表示（不要な場合は削除可）
-    const gridHelper = new THREE.GridHelper(10, 10);
-    scene.add(gridHelper);
-
-    // 4. GLB読み込み処理
     const loader = new GLTFLoader();
     let currentModel = null;
 
@@ -90,7 +104,6 @@
           if (currentModel) scene.remove(currentModel);
           currentModel = gltf.scene;
 
-          // モデルを画面中央に自動調整
           const box = new THREE.Box3().setFromObject(currentModel);
           const center = box.getCenter(new THREE.Vector3());
           const size = box.getSize(new THREE.Vector3());
@@ -99,7 +112,6 @@
 
           currentModel.scale.setScalar(scale);
           currentModel.position.sub(center.multiplyScalar(scale));
-          currentModel.position.y += (size.y * scale) / 2;
 
           scene.add(currentModel);
         },
@@ -108,10 +120,9 @@
       );
     }
 
-    // ★リポジトリ内のGLBを最初から表示したい場合はコメントを外してパスを指定
+    // ★最初からGLBを読み込む場合はコメントを外す
     // loadModel('./model.glb');
 
-    // 5. ファイル選択・ドラッグ＆ドロップ対応
     document.getElementById('fileInput').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (file) loadModel(URL.createObjectURL(file));
@@ -124,14 +135,12 @@
       if (file) loadModel(URL.createObjectURL(file));
     });
 
-    // 6. ウィンドウリサイズ対応
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // 7. 描画ループ
     function animate() {
       requestAnimationFrame(animate);
       controls.update();
