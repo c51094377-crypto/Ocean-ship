@@ -3,471 +3,226 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ocean World Map - Ship Physics & GLB Viewer</title>
+  <title>Ocean World Map + GLB Viewer</title>
   <style>
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+    }
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: #050a14;
-      font-family: 'Segoe UI', sans-serif;
+      background-color: #000;
+      font-family: sans-serif;
     }
+    /* 指定パラメータ付きOcean World Mapを全画面展開 */
+    #mapFrame {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      border: none;
+      z-index: 1;
+    }
+    /* GLB読み込み用コントロールUI */
     #ui {
       position: fixed;
       top: 16px;
       left: 16px;
       z-index: 10;
-      background: rgba(10, 18, 30, 0.82);
-      backdrop-filter: blur(8px);
-      padding: 14px 18px;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(10, 15, 25, 0.78);
+      backdrop-filter: blur(6px);
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
       color: #fff;
       font-size: 13px;
-      width: 300px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
     }
-    #ui h3 {
-      margin: 0 0 8px 0;
-      font-size: 15px;
-      color: #7dd3fc;
+    #ui strong {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 14px;
     }
     input[type="file"] {
       color: #fff;
-      margin: 6px 0 10px 0;
+      margin-top: 4px;
       display: block;
-      width: 100%;
-      font-size: 12px;
-    }
-    .control-row {
-      margin-top: 8px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12px;
-    }
-    .control-row input[type="range"] {
-      width: 140px;
-    }
-    button {
-      margin-top: 10px;
-      width: 100%;
-      padding: 7px;
-      border: none;
-      border-radius: 6px;
-      background: #0284c7;
-      color: #fff;
-      font-weight: bold;
       cursor: pointer;
     }
-    button:hover { background: #0369a1; }
     .hint {
-      margin-top: 8px;
+      margin-top: 6px;
       font-size: 11px;
-      color: #94a3b8;
-      line-height: 1.4;
+      color: #b0c4de;
     }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
-      }
-    }
-  </script>
 </head>
 <body>
   <div id="ui">
-    <h3>🚢 海洋物理エンジン (船GLB対応)</h3>
-    <div>船のGLBを選択、または画面へドロップ</div>
+    <strong>GLBモデル配置</strong>
+    <div>GLBを選択、または画面へドロップ</div>
     <input type="file" id="fileInput" accept=".glb,.gltf" />
-
-    <div class="control-row">
-      <span>波の高さ (Wave)</span>
-      <input type="range" id="waveSlider" min="0.2" max="3.0" step="0.1" value="1.0" />
-    </div>
-    <div class="control-row">
-      <span>うねり・荒さ (Chop)</span>
-      <input type="range" id="chopSlider" min="0.5" max="2.5" step="0.1" value="1.4" />
-    </div>
-    <div class="control-row">
-      <span>重力 / 喫水深さ</span>
-      <input type="range" id="massSlider" min="0.5" max="2.0" step="0.05" value="1.0" />
-    </div>
-    <button id="dropTestBtn">上空から海面へ再投下（重力テスト）</button>
-    <div class="hint">
-      ※GLB未読込時はデモ船体が浮かびます。<br>
-      ※左ドラッグ:回転 / 右ドラッグ:移動 / ホイール:ズーム
-    </div>
+    <div class="hint">※左ドラッグ回転 / 右ドラッグ移動 / ホイールズーム</div>
   </div>
 
-  <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { Sky } from 'three/addons/objects/Sky.js';
+  <iframe
+    id="mapFrame"
+    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
+    allow="autoplay; fullscreen"
+  ></iframe>
 
-    // URLハッシュパラメータ解析
-    const hashParams = new URLSearchParams(window.location.hash.replace('#', ''));
-    const getParam = (k, def) => hashParams.has(k) ? parseFloat(hashParams.get(k)) : def;
+  <script>
+    const mapFrame = document.getElementById('mapFrame');
+    const fileInput = document.getElementById('fileInput');
 
-    const CONFIG = {
-      time: getParam('time', 16.20),
-      az: getParam('az', 215),
-      wave: getParam('wave', 1.00),
-      chop: getParam('chop', 1.40),
-      wind: getParam('wind', 1.15),
-      wdir: getParam('wdir', 35) * Math.PI / 180,
-      cx: getParam('cx', 142.14),
-      cy: getParam('cy', 18.0),
-      cz: getParam('cz', 66.69),
-      tx: getParam('tx', 0.19),
-      ty: getParam('ty', 0.0),
-      tz: getParam('tz', 4.05),
-      exp: getParam('exp', 1.05),
-      fov: getParam('fov', 55.0),
-      dpr: Math.min(window.devicePixelRatio, getParam('dpr', 1.50))
-    };
+    // 選択されたGLBファイルをマップ側のdropイベントとして転送して空間配置させる
+    function sendFileToMap(file) {
+      if (!file) return;
+      try {
+        const win = mapFrame.contentWindow;
+        const doc = mapFrame.contentDocument || win.document;
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(file);
 
-    // 1. レンダラー＆シーン
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(CONFIG.dpr);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = CONFIG.exp;
-    renderer.shadowMap.enabled = true;
-    document.body.appendChild(renderer.domElement);
+        const dropEvent = new DragEvent('drop', {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dataTransfer
+        });
 
-    const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x1e2d3d, 0.00045);
-
-    const camera = new THREE.PerspectiveCamera(CONFIG.fov, window.innerWidth / window.innerHeight, 0.5, 10000);
-    camera.position.set(35, 16, 45);
-
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 1.5, 0);
-    controls.enableDamping = true;
-    controls.maxPolarAngle = Math.PI * 0.495;
-
-    // 2. 空と太陽 (time=16.20, az=215 再現)
-    const sky = new Sky();
-    sky.scale.setScalar(10000);
-    scene.add(sky);
-
-    const sun = new THREE.Vector3();
-    const skyUniforms = sky.material.uniforms;
-    skyUniforms['turbidity'].value = 10;
-    skyUniforms['rayleigh'].value = 2.5;
-    skyUniforms['mieCoefficient'].value = 0.005;
-    skyUniforms['mieDirectionalG'].value = 0.85;
-
-    const elevation = 12; // 夕方16:20頃の太陽高度
-    const phi = THREE.MathUtils.degToRad(90 - elevation);
-    const theta = THREE.MathUtils.degToRad(CONFIG.az);
-    sun.setFromSphericalCoords(1, phi, theta);
-    skyUniforms['sunPosition'].value.copy(sun);
-
-    const dirLight = new THREE.DirectionalLight(0xffd2a1, 3.2);
-    dirLight.position.copy(sun).multiplyScalar(300);
-    dirLight.castShadow = true;
-    scene.add(dirLight);
-
-    const hemiLight = new THREE.HemisphereLight(0x88b4dc, 0x0b1d30, 1.1);
-    scene.add(hemiLight);
-
-    // 3. CPU/GPU完全同期のゲルストナー波関数（シェーダーと物理演算で共通使用）
-    const waves = [
-      { dir: [Math.cos(CONFIG.wdir), Math.sin(CONFIG.wdir)], steep: 0.28, len: 38.0, speed: 1.15 },
-      { dir: [Math.cos(CONFIG.wdir + 0.42), Math.sin(CONFIG.wdir + 0.42)], steep: 0.22, len: 21.0, speed: 1.35 },
-      { dir: [Math.cos(CONFIG.wdir - 0.35), Math.sin(CONFIG.wdir - 0.35)], steep: 0.16, len: 11.5, speed: 1.65 },
-      { dir: [Math.cos(CONFIG.wdir + 0.85), Math.sin(CONFIG.wdir + 0.85)], steep: 0.10, len: 6.2, speed: 2.05 }
-    ];
-
-    function getWaveHeightAndFlow(x, z, t) {
-      let y = 0;
-      let flowX = 0;
-      let flowZ = 0;
-      const ampScale = CONFIG.wave;
-      const chopScale = CONFIG.chop;
-
-      for (let i = 0; i < waves.length; i++) {
-        const w = waves[i];
-        const k = (Math.PI * 2) / w.len;
-        const c = Math.sqrt(9.81 / k) * w.speed * CONFIG.wind;
-        const d = w.dir[0] * x + w.dir[1] * z;
-        const phase = k * (d - c * t);
-        const a = (w.steep / k) * ampScale * chopScale;
-
-        y += a * Math.sin(phase);
-        // 波の進行方向に押す軌道速度（ストークスドリフト＋表面軌道運動）
-        const orbital = a * k * Math.cos(phase);
-        flowX += w.dir[0] * orbital * 0.45 + w.dir[0] * 0.18 * CONFIG.wind;
-        flowZ += w.dir[1] * orbital * 0.45 + w.dir[1] * 0.18 * CONFIG.wind;
+        const target = doc.querySelector('canvas') || doc.body;
+        target.dispatchEvent(dropEvent);
+      } catch (e) {
+        // 異なるドメイン(クロスオリジン)で運用している場合のフォールバック案内
+        alert('別ドメインから開いているためファイル選択ボタンからは直接転送できません。GLBファイルを直接マップ画面へドラッグ＆ドロップしてください。');
       }
-      return { y, flowX, flowZ };
     }
 
-    // 4. 海洋メッシュ（リアルタイム波頂点変形＋フレネル反射）
-    const oceanGeo = new THREE.PlaneGeometry(1600, 1600, 220, 220);
-    oceanGeo.rotateX(-Math.PI / 2);
-
-    const oceanMat = new THREE.MeshStandardMaterial({
-      color: 0x06283d,
-      roughness: 0.18,
-      metalness: 0.65,
-      flatShading: false
-    });
-
-    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-    oceanMesh.receiveShadow = true;
-    scene.add(oceanMesh);
-
-    const posAttr = oceanGeo.attributes.position;
-    const baseCoords = new Float32Array(posAttr.count * 2);
-    for (let i = 0; i < posAttr.count; i++) {
-      baseCoords[i * 2] = posAttr.getX(i);
-      baseCoords[i * 2 + 1] = posAttr.getZ(i);
-    }
-
-    // 5. 船の物理シミュレーション構造体
-    const shipContainer = new THREE.Group();
-    scene.add(shipContainer);
-
-    const shipPhysics = {
-      pos: new THREE.Vector3(0, 6.0, 0),    // 初期高度（上空から重力で着水）
-      vel: new THREE.Vector3(0, 0, 0),
-      rot: new THREE.Euler(0, 0, 0, 'YXZ'), // pitch(X), yaw(Y), roll(Z)
-      angVel: new THREE.Vector3(0, 0, 0),
-      gravity: 9.81,                        // 重力加速度 (m/s^2)
-      massFactor: 1.0,                      // 船の重さ・喫水係数
-      length: 14.0,                         // 船体全長
-      beam: 4.4,                            // 船体全幅
-      draftOffset: -0.65                    // 喫水線オフセット
-    };
-
-    // デフォルトのサンプル船モデル（GLB読み込み前でも揺れを確認可能）
-    function createDefaultBoat() {
-      const boat = new THREE.Group();
-      const hullGeo = new THREE.BoxGeometry(3.6, 1.8, 13.0);
-      const hullMat = new THREE.MeshStandardMaterial({ color: 0xd9381e, roughness: 0.4 });
-      const hull = new THREE.Mesh(hullGeo, hullMat);
-      hull.position.y = 0.2;
-      boat.add(hull);
-
-      const deckGeo = new THREE.BoxGeometry(3.4, 0.3, 12.6);
-      const deckMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6 });
-      const deck = new THREE.Mesh(deckGeo, deckMat);
-      deck.position.y = 1.2;
-      boat.add(deck);
-
-      const cabinGeo = new THREE.BoxGeometry(2.4, 1.8, 4.2);
-      const cabin = new THREE.Mesh(cabinGeo, deckMat);
-      cabin.position.set(0, 2.2, -1.2);
-      boat.add(cabin);
-
-      return boat;
-    }
-
-    let currentShipMesh = createDefaultBoat();
-    shipContainer.add(currentShipMesh);
-
-    // GLB読み込みと自動サイズ・重心補正
-    const loader = new GLTFLoader();
-    function loadShipGLB(url) {
-      loader.load(url, (gltf) => {
-        if (currentShipMesh) shipContainer.remove(currentShipMesh);
-        const model = gltf.scene;
-
-        const box = new THREE.Box3().setFromObject(model);
-        const center = box.getCenter(new THREE.Vector3());
-        const size = box.getSize(new THREE.Vector3());
-        const maxDim = Math.max(size.x, size.y, size.z) || 1;
-
-        // 海面に映える全長約15mスケールに正規化
-        const targetLength = 15.0;
-        const scale = targetLength / maxDim;
-        model.scale.setScalar(scale);
-
-        // 船底〜喫水付近をローカル原点(0,0,0)に合わせる
-        model.position.set(
-          -center.x * scale,
-          -box.min.y * scale - (size.y * scale * 0.22),
-          -center.z * scale
-        );
-
-        const scaledSize = size.clone().multiplyScalar(scale);
-        shipPhysics.length = Math.max(scaledSize.z, scaledSize.x, 6.0);
-        shipPhysics.beam = Math.max(Math.min(scaledSize.z, scaledSize.x), 3.0);
-
-        currentShipMesh = model;
-        shipContainer.add(currentShipMesh);
-
-        // 読み込み直後に少し上から着水させて重力・浮力を体感させる
-        shipPhysics.pos.set(0, 4.5, 0);
-        shipPhysics.vel.set(0, 0, 0);
-        shipPhysics.angVel.set(0, 0, 0);
-      });
-    }
-
-    // ★リポジトリ内の船GLBを自動ロードしたい場合は下のコメントを外す
-    // loadShipGLB('./ship.glb');
-
-    // 多点浮力＋重力＋波押し物理ステップ
-    function updateShipPhysics(dt, elapsedTime) {
-      const subSteps = 4;
-      const h = Math.min(dt, 0.05) / subSteps;
-
-      const halfL = shipPhysics.length * 0.42;
-      const halfB = shipPhysics.beam * 0.42;
-
-      // 船底の9つの浮力サンプリングポイント（船首・中央・船尾 × 左舷・中央・右舷）
-      const samplePoints = [
-        [0, 0, halfL],           // 船首 (Bow)
-        [0, 0, -halfL],          // 船尾 (Stern)
-        [-halfB, 0, 0],          // 左舷 (Port)
-        [halfB, 0, 0],           // 右舷 (Starboard)
-        [-halfB * 0.7, 0, halfL * 0.6],
-        [halfB * 0.7, 0, halfL * 0.6],
-        [-halfB * 0.7, 0, -halfL * 0.6],
-        [halfB * 0.7, 0, -halfL * 0.6],
-        [0, 0, 0]                // 船体中心
-      ];
-
-      const quat = new THREE.Quaternion().setFromEuler(shipPhysics.rot);
-
-      for (let step = 0; step < subSteps; step++) {
-        // 1. 重力 (下向き)
-        let forceY = -shipPhysics.gravity * shipPhysics.massFactor;
-        let forceX = 0;
-        let forceZ = 0;
-
-        let torquePitch = 0; // X軸回り（縦揺れ）
-        let torqueRoll = 0;  // Z軸回り（横揺れ）
-        let torqueYaw = 0;   // Y軸回り（船首揺れ）
-
-        let submergedCount = 0;
-
-        for (let i = 0; i < samplePoints.length; i++) {
-          const localPt = new THREE.Vector3(...samplePoints[i]);
-          const worldPt = localPt.clone().applyQuaternion(quat).add(shipPhysics.pos);
-
-          const waveInfo = getWaveHeightAndFlow(worldPt.x, worldPt.z, elapsedTime);
-          const depth = waveInfo.y - (worldPt.y + shipPhysics.draftOffset);
-
-          if (depth > 0) {
-            submergedCount++;
-            // 水没深度に応じた浮力（アルキメデスの原理）
-            const pointBuoyancy = Math.min(depth, 3.5) * 6.8;
-            forceY += pointBuoyancy / samplePoints.length;
-
-            // 波の斜面・流れが船体を横・前後に押す力
-            forceX += (waveInfo.flowX * 1.65) / samplePoints.length;
-            forceZ += (waveInfo.flowZ * 1.65) / samplePoints.length;
-
-            // 船首・船尾の浮力差によるピッチトルク
-            torquePitch -= (localPt.z / halfL) * pointBuoyancy * 0.42;
-            // 左舷・右舷の浮力差によるロールトルク
-            torqueRoll += (localPt.x / halfB) * pointBuoyancy * 0.55;
-            // 波の横押しによるヨー（向きブレ）トルク
-            torqueYaw += (localPt.z * waveInfo.flowX - localPt.x * waveInfo.flowZ) * 0.012;
-          }
-        }
-
-        // 2. 速度更新（重力＋浮力＋水の粘性減衰）
-        const waterRatio = submergedCount / samplePoints.length;
-        const linearDamping = 1.0 - (0.35 + waterRatio * 2.4) * h;
-
-        shipPhysics.vel.x = (shipPhysics.vel.x + forceX * h) * linearDamping;
-        shipPhysics.vel.y = (shipPhysics.vel.y + forceY * h) * (1.0 - (0.15 + waterRatio * 3.8) * h);
-        shipPhysics.vel.z = (shipPhysics.vel.z + forceZ * h) * linearDamping;
-
-        shipPhysics.pos.addScaledVector(shipPhysics.vel, h);
-
-        // 3. 回転（ピッチ・ロール・ヨー）と復原力＋流体減衰
-        const angularDamping = 1.0 - (0.8 + waterRatio * 3.6) * h;
-        // 船底のバラストによる復原トルク（転覆防止）
-        torquePitch -= shipPhysics.rot.x * 8.5;
-        torqueRoll -= shipPhysics.rot.z * 9.5;
-
-        shipPhysics.angVel.x = (shipPhysics.angVel.x + torquePitch * h) * angularDamping;
-        shipPhysics.angVel.y = (shipPhysics.angVel.y + torqueYaw * h) * angularDamping;
-        shipPhysics.angVel.z = (shipPhysics.angVel.z + torqueRoll * h) * angularDamping;
-
-        shipPhysics.rot.x += shipPhysics.angVel.x * h;
-        shipPhysics.rot.y += shipPhysics.angVel.y * h;
-        shipPhysics.rot.z += shipPhysics.angVel.z * h;
-      }
-
-      shipContainer.position.copy(shipPhysics.pos);
-      shipContainer.rotation.copy(shipPhysics.rot);
-    }
-
-    // 6. UIイベント・ファイル入力
-    document.getElementById('waveSlider').addEventListener('input', (e) => {
-      CONFIG.wave = parseFloat(e.target.value);
-    });
-    document.getElementById('chopSlider').addEventListener('input', (e) => {
-      CONFIG.chop = parseFloat(e.target.value);
-    });
-    document.getElementById('massSlider').addEventListener('input', (e) => {
-      shipPhysics.massFactor = parseFloat(e.target.value);
-    });
-    document.getElementById('dropTestBtn').addEventListener('click', () => {
-      shipPhysics.pos.y += 6.0;
-      shipPhysics.vel.y = 0;
-    });
-
-    document.getElementById('fileInput').addEventListener('change', (e) => {
+    fileInput.addEventListener('change', (e) => {
       const file = e.target.files[0];
-      if (file) loadShipGLB(URL.createObjectURL(file));
+      sendFileToMap(file);
     });
-    window.addEventListener('dragover', (e) => e.preventDefault());
-    window.addEventListener('drop', (e) => {
-      e.preventDefault();
-      const file = e.dataTransfer.files[0];
-      if (file) loadShipGLB(URL.createObjectURL(file));
-    });
+  </script>
 
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
+  <!-- ▼ ここから追加（船の重力・浮力・波揺れ物理演算） ▼ -->
+  <script>
+    (function initShipGravityAndWavePhysics() {
+      const frame = document.getElementById('mapFrame');
+      const GRAVITY = 9.81;          // 重力加速度 (m/s^2)
+      const BUOYANCY_K = 18.0;       // 浮力復元係数
+      const DAMPING = 0.92;          // 水の粘性減衰
+      const WAVE_HEIGHT = 1.00;      // URLパラメータ wave=1.00
+      const CHOP = 1.40;             // URLパラメータ chop=1.40
+      const WIND_SPEED = 1.15;       // URLパラメータ wind=1.15
+      const WIND_RAD = (35 * Math.PI) / 180; // URLパラメータ wdir=35
 
-    // 7. メインループ
-    const clock = new THREE.Clock();
-    function animate() {
-      requestAnimationFrame(animate);
-      const dt = clock.getDelta();
-      const elapsed = clock.getElapsedTime();
+      const shipStates = new WeakMap();
+      let lastTime = performance.now();
 
-      // 海面頂点のリアルタイム波更新（船の周囲を中心に追従）
-      oceanMesh.position.x = Math.floor(shipPhysics.pos.x / 20) * 20;
-      oceanMesh.position.z = Math.floor(shipPhysics.pos.z / 20) * 20;
+      // 海面の高さと法線勾配を計算
+      function getWaveSurface(x, z, t) {
+        const dirX = Math.cos(WIND_RAD);
+        const dirZ = Math.sin(WIND_RAD);
+        const phase1 = (x * dirX + z * dirZ) * 0.18 + t * (1.4 * WIND_SPEED);
+        const phase2 = (x * -dirZ + z * dirX) * 0.31 - t * (1.9 * CHOP);
+        const phase3 = (x * 0.45 + z * 0.45) + t * 2.3;
 
-      for (let i = 0; i < posAttr.count; i++) {
-        const wx = baseCoords[i * 2] + oceanMesh.position.x;
-        const wz = baseCoords[i * 2 + 1] + oceanMesh.position.z;
-        const { y } = getWaveHeightAndFlow(wx, wz, elapsed);
-        posAttr.setY(i, y);
+        const y =
+          Math.sin(phase1) * (0.45 * WAVE_HEIGHT) +
+          Math.cos(phase2) * (0.25 * WAVE_HEIGHT * CHOP) +
+          Math.sin(phase3) * 0.12;
+
+        // 波の傾き（ピッチ・ロール算出用）
+        const slopeX =
+          Math.cos(phase1) * 0.18 * dirX * (0.45 * WAVE_HEIGHT) -
+          Math.sin(phase2) * 0.31 * (-dirZ) * (0.25 * WAVE_HEIGHT * CHOP);
+        const slopeZ =
+          Math.cos(phase1) * 0.18 * dirZ * (0.45 * WAVE_HEIGHT) -
+          Math.sin(phase2) * 0.31 * dirX * (0.25 * WAVE_HEIGHT * CHOP);
+
+        return { y, slopeX, slopeZ };
       }
-      posAttr.needsUpdate = true;
-      oceanGeo.computeVertexNormals();
 
-      // 船の重力・浮力・波押し物理更新
-      updateShipPhysics(dt, elapsed);
+      // 読み込まれたGLBモデル（船）を検出
+      function findShipModels(scene) {
+        const ships = [];
+        if (!scene || !scene.children) return ships;
+        scene.traverse((obj) => {
+          if (
+            obj.isGroup &&
+            obj.parent === scene &&
+            obj.children.length > 0 &&
+            !obj.userData.isOceanEngineSystem
+          ) {
+            ships.push(obj);
+          }
+        });
+        return ships;
+      }
 
-      // カメラが船の緩やかな漂流に追従
-      controls.target.lerp(new THREE.Vector3(shipPhysics.pos.x, shipPhysics.pos.y + 1.5, shipPhysics.pos.z), 0.08);
-      controls.update();
+      function physicsLoop(now) {
+        requestAnimationFrame(physicsLoop);
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+        const t = now / 1000;
 
-      renderer.render(scene, camera);
-    }
-    animate();
+        try {
+          const win = frame.contentWindow;
+          const scene = win && (win.scene || win.__THREE_SCENE__);
+          if (!scene) return;
+
+          const ships = findShipModels(scene);
+          for (const ship of ships) {
+            let state = shipStates.get(ship);
+            if (!state) {
+              state = {
+                vy: 0,
+                vx: 0,
+                vz: 0,
+                pitchVel: 0,
+                rollVel: 0,
+                draftOffset: 0.15 // 喫水（沈み込み量）
+              };
+              shipStates.set(ship, state);
+            }
+
+            const wave = getWaveSurface(ship.position.x, ship.position.z, t);
+            const targetY = wave.y - state.draftOffset;
+            const depth = targetY - ship.position.y;
+
+            // 1. 重力（下向き）と浮力（水面より下にあるほど強く上向きに働く）
+            const buoyancyForce = depth > 0 ? depth * BUOYANCY_K : 0;
+            const ay = buoyancyForce - GRAVITY;
+            state.vy = (state.vy + ay * dt) * DAMPING;
+            ship.position.y += state.vy * dt;
+
+            // 2. 波に押される水平方向の漂流（サージ・スウェイ）
+            const pushForce = 0.12 * WAVE_HEIGHT * WIND_SPEED;
+            state.vx = (state.vx + Math.cos(WIND_RAD) * pushForce * dt) * 0.96;
+            state.vz = (state.vz + Math.sin(WIND_RAD) * pushForce * dt) * 0.96;
+            ship.position.x += state.vx * dt;
+            ship.position.z += state.vz * dt;
+
+            // 3. 波の傾斜に合わせたピッチ（前後揺れ）・ロール（左右揺れ）
+            const targetPitch = Math.atan(wave.slopeZ) * 1.35;
+            const targetRoll = -Math.atan(wave.slopeX) * 1.35;
+
+            state.pitchVel = (state.pitchVel + (targetPitch - ship.rotation.x) * 12.0 * dt) * 0.88;
+            state.rollVel = (state.rollVel + (targetRoll - ship.rotation.z) * 12.0 * dt) * 0.88;
+
+            ship.rotation.x += state.pitchVel * dt;
+            ship.rotation.z += state.rollVel * dt;
+          }
+        } catch (e) {
+          // クロスオリジンまたは初期化待機中はスキップ
+        }
+      }
+
+      requestAnimationFrame(physicsLoop);
+    })();
   </script>
 </body>
 </html>
