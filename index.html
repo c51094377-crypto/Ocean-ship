@@ -22,19 +22,28 @@
       border: 0;
       z-index: 1;
     }
+    #glCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 2;
+      pointer-events: none;
+    }
     #ui {
       position: fixed;
       top: 16px;
       left: 16px;
       z-index: 20;
-      background: rgba(10, 18, 28, 0.72);
+      background: rgba(10, 18, 28, 0.75);
       backdrop-filter: blur(6px);
       padding: 12px 14px;
       border-radius: 8px;
       color: #fff;
       font-size: 13px;
-      max-width: 340px;
+      max-width: 350px;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      pointer-events: auto;
     }
     #ui .title {
       font-weight: bold;
@@ -45,6 +54,24 @@
       margin-top: 6px;
       display: block;
       width: 100%;
+    }
+    .btn-row {
+      display: flex;
+      gap: 6px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    button {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 5px;
+      padding: 4px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: rgba(255, 255, 255, 0.25);
     }
     #status {
       margin-top: 8px;
@@ -85,10 +112,19 @@
     allow="autoplay; fullscreen; xr-spatial-tracking"
   ></iframe>
 
+  <canvas id="glCanvas"></canvas>
+
   <div id="ui">
     <div class="title">ワールド空間 GLB 読み込み</div>
     <div>GLB / GLTF を選択、または画面へドロップ</div>
     <input type="file" id="fileInput" accept=".glb,.gltf" />
+    <div class="btn-row">
+      <button type="button" id="rotLeftBtn">左回転</button>
+      <button type="button" id="rotRightBtn">右回転</button>
+      <button type="button" id="zoomInBtn">拡大</button>
+      <button type="button" id="zoomOutBtn">縮小</button>
+      <button type="button" id="resetBtn">リセット</button>
+    </div>
     <div id="status">ワールドURL反映済み: 待機中</div>
   </div>
 
@@ -101,11 +137,11 @@
     const WORLD_URL = "https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3";
 
     const worldFrame = document.getElementById('worldFrame');
+    const canvas = document.getElementById('glCanvas');
     const fileInput = document.getElementById('fileInput');
     const statusEl = document.getElementById('status');
     const dropOverlay = document.getElementById('dropOverlay');
 
-    // URLのハッシュパラメータを解析してワールド座標・カメラ情報を取得
     function parseWorldParams(rawUrl) {
       const hashIndex = rawUrl.indexOf('#');
       const params = new URLSearchParams(hashIndex >= 0 ? rawUrl.slice(hashIndex + 1) : '');
@@ -129,7 +165,6 @@
 
     const worldConfig = parseWorldParams(WORLD_URL);
 
-    // 親ページのハッシュにも同一のワールドURLパラメータを反映
     function syncParentHash() {
       const hashIndex = WORLD_URL.indexOf('#');
       if (hashIndex >= 0) {
@@ -140,7 +175,6 @@
       }
     }
 
-    // 指定URLをそのままiframeへ設定（1文字も改変しない）
     function applyExactWorldUrl() {
       syncParentHash();
       if (worldFrame.src !== WORLD_URL) {
@@ -151,10 +185,66 @@
 
     applyExactWorldUrl();
 
-    // GLB検証・読み込み
-    const loader = new GLTFLoader();
+    // 透過背景の3D描画シーンを初期化（ワールド空間の上にモデルを描画）
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(
+      worldConfig.fov,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      2000
+    );
+    camera.position.set(0, 1.8, 5);
+    camera.lookAt(0, 0.5, 0);
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true
+    });
+    renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, worldConfig.dpr || 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+
+    const hemiLight = new THREE.HemisphereLight(0xfff1d6, 0x1b3b5a, 1.4);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xffdfa8, 2.2);
+    sunLight.position.set(12, 18, 10);
+    scene.add(sunLight);
+
+    const rimLight = new THREE.DirectionalLight(0x7cc4ff, 0.9);
+    rimLight.position.set(-10, 6, -8);
+    scene.add(rimLight);
+
+    const modelRoot = new THREE.Group();
+    scene.add(modelRoot);
+
+    let currentModel = null;
     let activeBlobUrl = null;
-    let parsedScene = null;
+    const loader = new GLTFLoader();
+
+    function fitModelToView(obj) {
+      obj.position.set(0, 0, 0);
+      obj.rotation.set(0, 0, 0);
+      obj.scale.setScalar(1);
+      obj.updateMatrixWorld(true);
+
+      const box = new THREE.Box3().setFromObject(obj);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+      const scale = 2.4 / maxDim;
+
+      obj.scale.setScalar(scale);
+      obj.position.set(
+        -center.x * scale,
+        -center.y * scale + 0.4,
+        -center.z * scale
+      );
+    }
 
     function handleModelFile(file) {
       if (!file) return;
@@ -170,7 +260,6 @@
       activeBlobUrl = URL.createObjectURL(file);
       statusEl.textContent = `読み込み中: ${file.name}`;
 
-      // ワールドエンジン側へもファイル転送を試行（同一オリジンまたはメッセージ受信対応時）
       try {
         if (worldFrame.contentWindow) {
           worldFrame.contentWindow.postMessage(
@@ -188,14 +277,14 @@
       loader.load(
         activeBlobUrl,
         (gltf) => {
-          parsedScene = gltf.scene;
-          const box = new THREE.Box3().setFromObject(parsedScene);
-          const size = box.getSize(new THREE.Vector3());
-          const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-          const scale = (2.0 / maxDim).toFixed(3);
+          if (currentModel) {
+            modelRoot.remove(currentModel);
+          }
+          currentModel = gltf.scene;
+          fitModelToView(currentModel);
+          modelRoot.add(currentModel);
 
-          statusEl.textContent =
-            `配置準備完了: ${file.name} (scale:${scale}, target:[${worldConfig.tx}, ${worldConfig.ty}, ${worldConfig.tz}])`;
+          statusEl.textContent = `描画中: ${file.name}`;
         },
         undefined,
         (err) => {
@@ -204,6 +293,24 @@
         }
       );
     }
+
+    document.getElementById('rotLeftBtn').addEventListener('click', () => {
+      modelRoot.rotation.y -= 0.35;
+    });
+    document.getElementById('rotRightBtn').addEventListener('click', () => {
+      modelRoot.rotation.y += 0.35;
+    });
+    document.getElementById('zoomInBtn').addEventListener('click', () => {
+      camera.position.z = Math.max(1.2, camera.position.z - 0.8);
+    });
+    document.getElementById('zoomOutBtn').addEventListener('click', () => {
+      camera.position.z = Math.min(30, camera.position.z + 0.8);
+    });
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      modelRoot.rotation.set(0, 0, 0);
+      camera.position.set(0, 1.8, 5);
+      if (currentModel) fitModelToView(currentModel);
+    });
 
     fileInput.addEventListener('change', (e) => {
       const file = e.target.files && e.target.files[0];
@@ -236,6 +343,18 @@
       const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       handleModelFile(file);
     });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      renderer.render(scene, camera);
+    }
+    animate();
   </script>
 </body>
 </html>
