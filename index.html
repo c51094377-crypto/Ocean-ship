@@ -111,7 +111,7 @@
   <script>
     (function initShipGravityAndWavePhysics() {
       const frame = document.getElementById('mapFrame');
-      const GRAVITY = 9.81;          // 重力加速度 (m/s^2)
+      const GRAVITY = 0;          // 重力加速度 (m/s^2)
       const BUOYANCY_K = 18.0;       // 浮力復元係数
       const DAMPING = 0.92;          // 水の粘性減衰
       const WAVE_HEIGHT = 1.00;      // URLパラメータ wave=1.00
@@ -229,7 +229,7 @@
   <script>
     (function bindMapControlsAndWebGLGravity() {
       const frame = document.getElementById('mapFrame');
-      const GRAVITY = 9.81;
+      const GRAVITY = 0;
       const BUOYANCY_K = 22.0;
       const DAMPING = 0.90;
       const WIND_RAD = (35 * Math.PI) / 180;
