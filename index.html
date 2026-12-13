@@ -2,217 +2,566 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <title>Ocean Voyage Simulator Controller</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D Ocean Voyage Simulator (GLB対応・自由視点)</title>
   <style>
-    body { margin: 0; font-family: sans-serif; background: #0b1320; color: #eef2f7; display: flex; height: 100vh; }
-    #hud { width: 320px; padding: 16px; box-sizing: border-box; background: rgba(12, 20, 34, 0.95); border-right: 1px solid #233554; overflow-y: auto; }
-    #stage { flex: 1; position: relative; }
-    iframe { width: 100%; height: 100%; border: none; }
-    .row { margin-bottom: 12px; }
-    label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px; }
-    button { padding: 6px 10px; margin-right: 6px; cursor: pointer; background: #1d3b66; color: #fff; border: 1px solid #3b69a8; border-radius: 4px; }
-    .mono { font-family: monospace; font-size: 12px; color: #9ec5ff; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #07111e;
+      color: #eef4fc;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+    #hud {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      width: 310px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      background: rgba(10, 18, 32, 0.84);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(110, 168, 254, 0.28);
+      border-radius: 10px;
+      padding: 14px;
+      z-index: 10;
+      font-size: 13px;
+    }
+    #hud h2 {
+      margin: 0 0 10px;
+      font-size: 15px;
+      color: #8ec5ff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .section {
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      padding-top: 10px;
+      margin-top: 10px;
+    }
+    .section-title {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #93b4d8;
+      margin-bottom: 6px;
+    }
+    .row {
+      margin-bottom: 8px;
+    }
+    .row label {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 3px;
+      font-size: 12px;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #4da3ff;
+    }
+    .btn-group {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    button {
+      flex: 1;
+      padding: 6px 8px;
+      background: #173257;
+      color: #fff;
+      border: 1px solid #3566a8;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+    button:hover { background: #21467a; }
+    button.active {
+      background: #2b6cb0;
+      border-color: #7cc0ff;
+    }
+    #drop-zone {
+      border: 1.5px dashed #4da3ff;
+      border-radius: 8px;
+      padding: 10px;
+      text-align: center;
+      background: rgba(29, 63, 110, 0.25);
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    #drop-zone.dragover {
+      background: rgba(77, 163, 255, 0.35);
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #a9d1ff;
+      line-height: 1.5;
+    }
+    #help-tip {
+      position: fixed;
+      bottom: 12px;
+      right: 12px;
+      background: rgba(10, 18, 32, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 12px;
+      color: #cfe3fa;
+      pointer-events: none;
+    }
   </style>
-</head>
-<body>
-  <div id="hud">
-    <h3>航海コントロール</h3>
 
-    <div class="row">
-      <button id="btn-throttle-up">増速 (+)</button>
-      <button id="btn-throttle-down">減速 (-)</button>
-      <button id="btn-stop">停止</button>
-    </div>
-
-    <div class="row">
-      <button id="btn-port">左舵 (Port)</button>
-      <button id="btn-center">舵中央</button>
-      <button id="btn-stbd">右舵 (Stbd)</button>
-    </div>
-
-    <div class="row">
-      <label><span>時刻 (time)</span><span id="val-time" class="mono">16.20</span></label>
-      <input id="inp-time" type="range" min="0" max="24" step="0.05" value="16.20" style="width:100%" />
-    </div>
-
-    <div class="row">
-      <label><span>風速 (wind)</span><span id="val-wind" class="mono">1.15</span></label>
-      <input id="inp-wind" type="range" min="0" max="3" step="0.05" value="1.15" style="width:100%" />
-    </div>
-
-    <hr style="border-color:#233554" />
-    <div class="mono" id="telemetry"></div>
-  </div>
-
-  <div id="stage">
-    <iframe id="engine-frame" allow="autoplay"></iframe>
-  </div>
-
-  <script>
-    const BASE_URL = "https://c51094377-crypto.github.io/Ocean-World-map-engine/";
-
-    // ベースとなるパラメータ（共有されたURLの値を初期値に設定）
-    const state = {
-      mode: "world",
-      q: "Auto",
-      time: 16.20,
-      az: 275,
-      mphase: 0.88,
-      stars: 2.50,
-      vol: 0.70,
-      atmo: 1.00,
-      cloud: 0.44,
-      cdens: 1.25,
-      cspeed: 1.0,
-      wind: 1.15,
-      wdir: 35,
-      wave: 1.00,
-      chop: 1.40,
-      foam: 1.20,
-      clarity: 0.10,
-      rays: 1.30,
-      wake: 1.25,
-      wkeep: 1.00,
-      cx: 8.61,
-      cy: -3.67,
-      cz: 39.50,
-      tx: 0.00,
-      ty: 2.50,
-      tz: 0.00,
-      dpr: 1.50,
-      tm: "aces",
-      exp: 1.05,
-      fov: 55.0,
-      pano: 3,
-
-      // 航海シミュレーター側の船体状態
-      shipX: 0.0,
-      shipZ: 0.0,
-      headingDeg: 0.0, // 0 = 北(+Z or -Zはエンジン座標系に合わせて調整)
-      rudderDeg: 0.0,
-      speed: 0.0       // 単位/秒
-    };
-
-    const frame = document.getElementById("engine-frame");
-    const telemetry = document.getElementById("telemetry");
-
-    function buildEngineUrl() {
-      const params = new URLSearchParams({
-        mode: state.mode,
-        q: state.q,
-        time: Number(state.time).toFixed(2),
-        az: Number(state.az).toFixed(0),
-        mphase: Number(state.mphase).toFixed(2),
-        stars: Number(state.stars).toFixed(2),
-        vol: Number(state.vol).toFixed(2),
-        atmo: Number(state.atmo).toFixed(2),
-        cloud: Number(state.cloud).toFixed(2),
-        cdens: Number(state.cdens).toFixed(2),
-        cspeed: Number(state.cspeed).toFixed(2),
-        wind: Number(state.wind).toFixed(2),
-        wdir: Number(state.wdir).toFixed(0),
-        wave: Number(state.wave).toFixed(2),
-        chop: Number(state.chop).toFixed(2),
-        foam: Number(state.foam).toFixed(2),
-        clarity: Number(state.clarity).toFixed(2),
-        rays: Number(state.rays).toFixed(2),
-        wake: Number(state.wake).toFixed(2),
-        wkeep: Number(state.wkeep).toFixed(2),
-        cx: Number(state.cx).toFixed(2),
-        cy: Number(state.cy).toFixed(2),
-        cz: Number(state.cz).toFixed(2),
-        tx: Number(state.tx).toFixed(2),
-        ty: Number(state.ty).toFixed(2),
-        tz: Number(state.tz).toFixed(2),
-        dpr: Number(state.dpr).toFixed(2),
-        tm: state.tm,
-        exp: Number(state.exp).toFixed(2),
-        fov: Number(state.fov).toFixed(1),
-        pano: String(state.pano)
-      });
-      return `${BASE_URL}#${params.toString()}`;
-    }
-
-    function syncCameraToShip() {
-      // 船の進行方向に合わせて注視点(tx, tz)とカメラ(cx, cz)をオフセット追従
-      const rad = (state.headingDeg * Math.PI) / 180;
-      const forwardX = Math.sin(rad);
-      const forwardZ = Math.cos(rad);
-
-      state.tx = state.shipX + forwardX * 6.0;
-      state.tz = state.shipZ + forwardZ * 6.0;
-
-      // 船の後方斜め上から見下ろす位置
-      state.cx = state.shipX - forwardX * 14.0 + 8.61;
-      state.cz = state.shipZ - forwardZ * 14.0 + 12.0;
-    }
-
-    let lastPush = 0;
-    function pushUrlIfNeeded(now, force = false) {
-      if (force || now - lastPush >= 250) {
-        lastPush = now;
-        frame.src = buildEngineUrl();
+  <!-- Import Map for Three.js -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
       }
     }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
 
-    // 操作ボタン
-    document.getElementById("btn-throttle-up").onclick = () => { state.speed = Math.min(25, state.speed + 2); };
-    document.getElementById("btn-throttle-down").onclick = () => { state.speed = Math.max(-10, state.speed - 2); };
-    document.getElementById("btn-stop").onclick = () => { state.speed = 0; };
+  <div id="hud">
+    <h2>
+      <span>航海シミュレーター</span>
+      <span id="model-badge" style="font-size:11px; color:#7ee787;">標準船体</span>
+    </h2>
 
-    document.getElementById("btn-port").onclick = () => { state.rudderDeg = Math.max(-30, state.rudderDeg - 10); };
-    document.getElementById("btn-center").onclick = () => { state.rudderDeg = 0; };
-    document.getElementById("btn-stbd").onclick = () => { state.rudderDeg = Math.min(30, state.rudderDeg + 10); };
+    <!-- GLB読み込み -->
+    <div class="section" style="border-top:none; padding-top:0; margin-top:0;">
+      <div class="section-title">3D船モデル (.glb / .gltf)</div>
+      <div id="drop-zone">
+        ここに .glb をドロップ<br />またはクリックして選択
+        <input type="file" id="glb-input" accept=".glb,.gltf" style="display:none" />
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <label><span>モデルサイズ倍率</span><span id="val-scale" class="mono">1.00</span></label>
+        <input type="range" id="inp-scale" min="0.05" max="10" step="0.05" value="1.00" />
+      </div>
+      <div class="row">
+        <label><span>船首の向き補正 (°)</span><span id="val-rotY" class="mono">0°</span></label>
+        <input type="range" id="inp-rotY" min="-180" max="180" step="15" value="0" />
+      </div>
+      <div class="row">
+        <label><span>喫水（高さ調整）</span><span id="val-draft" class="mono">0.00</span></label>
+        <input type="range" id="inp-draft" min="-5" max="5" step="0.1" value="0.0" />
+      </div>
+    </div>
+
+    <!-- カメラモード（固定なし・自由見回し） -->
+    <div class="section">
+      <div class="section-title">カメラ操作（固定なし・自由回転）</div>
+      <div class="btn-group">
+        <button id="cam-follow" class="active">船に並走（自由見回し）</button>
+        <button id="cam-free">完全フリーカメラ</button>
+      </div>
+      <div class="btn-group" style="margin-top:6px;">
+        <button id="cam-reset">視点を船の近くへ戻す</button>
+      </div>
+    </div>
+
+    <!-- 操船コントロール -->
+    <div class="section">
+      <div class="section-title">操船（W/S: 増減速, A/D: 操舵）</div>
+      <div class="btn-group">
+        <button id="btn-up">増速 (+)</button>
+        <button id="btn-down">減速 (-)</button>
+        <button id="btn-stop">停船</button>
+      </div>
+      <div class="btn-group" style="margin-top:6px;">
+        <button id="btn-port">左舵</button>
+        <button id="btn-center">舵中央</button>
+        <button id="btn-stbd">右舵</button>
+      </div>
+    </div>
+
+    <!-- 海象・時刻 -->
+    <div class="section">
+      <div class="section-title">海面・環境設定</div>
+      <div class="row">
+        <label><span>時刻 (0-24h)</span><span id="val-time" class="mono">16.20</span></label>
+        <input type="range" id="inp-time" min="0" max="24" step="0.1" value="16.2" />
+      </div>
+      <div class="row">
+        <label><span>波の高さ (wave)</span><span id="val-wave" class="mono">1.00</span></label>
+        <input type="range" id="inp-wave" min="0" max="3.5" step="0.1" value="1.0" />
+      </div>
+    </div>
+
+    <!-- テレメトリ -->
+    <div class="section">
+      <div class="mono" id="telemetry"></div>
+    </div>
+  </div>
+
+  <div id="help-tip">
+    左ドラッグ: 自由見回し / 右ドラッグ: 平行移動 / ホイール: ズーム / WASD: 操船
+  </div>
+
+  <script type="module">
+    import * as THREE from "three";
+    import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+    import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+    import { Water } from "three/addons/objects/Water.js";
+    import { Sky } from "three/addons/objects/Sky.js";
+
+    // --- 1. シーン・レンダラー・カメラ ---
+    const container = document.getElementById("canvas-container");
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(
+      55,
+      window.innerWidth / window.innerHeight,
+      0.5,
+      20000
+    );
+    camera.position.set(18, 10, 28);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    container.appendChild(renderer.domElement);
+
+    // 自由に見回せる OrbitControls（角度や距離の固定制限なし）
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxDistance = 2000;
+    controls.minDistance = 1;
+
+    // --- 2. 空と太陽光 ---
+    const sky = new Sky();
+    sky.scale.setScalar(10000);
+    scene.add(sky);
+
+    const skyUniforms = sky.material.uniforms;
+    skyUniforms["turbidity"].value = 8;
+    skyUniforms["rayleigh"].value = 2;
+    skyUniforms["mieCoefficient"].value = 0.005;
+    skyUniforms["mieDirectionalG"].value = 0.8;
+
+    const sun = new THREE.Vector3();
+    const dirLight = new THREE.DirectionalLight(0xffffff, 2.2);
+    scene.add(dirLight);
+    const hemiLight = new THREE.HemisphereLight(0x9ec5ff, 0x10253f, 0.8);
+    scene.add(hemiLight);
+
+    // --- 3. 海面（Waterシェーダー） ---
+    // 法線テクスチャをプロシージャル生成（外部画像URL不要でCORSエラー防止）
+    function createWaterNormalsTexture() {
+      const size = 256;
+      const data = new Uint8Array(size * size * 4);
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const u = (x / size) * Math.PI * 2;
+          const v = (y / size) * Math.PI * 2;
+          const nx = Math.sin(u * 3 + Math.cos(v * 2)) * 0.5 + 0.5;
+          const ny = Math.cos(v * 3 + Math.sin(u * 2)) * 0.5 + 0.5;
+          const idx = (y * size + x) * 4;
+          data[idx] = Math.floor(nx * 255);
+          data[idx + 1] = Math.floor(ny * 255);
+          data[idx + 2] = 255;
+          data[idx + 3] = 255;
+        }
+      }
+      const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    const waterGeometry = new THREE.PlaneGeometry(10000, 10000, 128, 128);
+    const water = new Water(waterGeometry, {
+      textureWidth: 512,
+      textureHeight: 512,
+      waterNormals: createWaterNormalsTexture(),
+      sunDirection: new THREE.Vector3(),
+      sunColor: 0xffffff,
+      waterColor: 0x002b49,
+      distortionScale: 3.2,
+      fog: false
+    });
+    water.rotation.x = -Math.PI / 2;
+    scene.add(water);
+
+    // --- 4. 船のコンテナ & デフォルト船体 ---
+    const shipRoot = new THREE.Group();
+    scene.add(shipRoot);
+
+    // モデルの位置・スケール・向き調整用ラッパー
+    const modelPivot = new THREE.Group();
+    shipRoot.add(modelPivot);
+
+    function createDefaultBoat() {
+      const group = new THREE.Group();
+      const hullMat = new THREE.MeshStandardMaterial({ color: 0xd9e2ec, roughness: 0.4, metalness: 0.2 });
+      const deckMat = new THREE.MeshStandardMaterial({ color: 0x8d5b4c, roughness: 0.7 });
+      const cabinMat = new THREE.MeshStandardMaterial({ color: 0x1f3a5f, roughness: 0.3 });
+
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.4, 10), hullMat);
+      hull.position.y = 0.2;
+      group.add(hull);
+
+      // 船首（+Z方向を前方とする）
+      const bow = new THREE.Mesh(new THREE.ConeGeometry(2.26, 3.5, 4), hullMat);
+      bow.rotation.x = Math.PI / 2;
+      bow.rotation.y = Math.PI / 4;
+      bow.scale.set(1, 1, 0.62);
+      bow.position.set(0, 0.2, 6.75);
+      group.add(bow);
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.2, 8.8), deckMat);
+      deck.position.set(0, 0.95, -0.2);
+      group.add(deck);
+
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.5, 3.0), cabinMat);
+      cabin.position.set(0, 1.7, -1.2);
+      group.add(cabin);
+
+      return group;
+    }
+
+    let currentShipModel = createDefaultBoat();
+    modelPivot.add(currentShipModel);
+
+    // --- 5. GLB読み込み処理 ---
+    const loader = new GLTFLoader();
+    const glbInput = document.getElementById("glb-input");
+    const dropZone = document.getElementById("drop-zone");
+    const modelBadge = document.getElementById("model-badge");
+
+    function loadGlbFile(file) {
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      loader.load(
+        url,
+        (gltf) => {
+          modelPivot.remove(currentShipModel);
+          const loaded = gltf.scene;
+
+          // モデルのバウンディングボックスを計算し、足元(底面)と中心を基準に自動正規化
+          const box = new THREE.Box3().setFromObject(loaded);
+          const size = new THREE.Vector3();
+          const center = new THREE.Vector3();
+          box.getSize(size);
+          box.getCenter(center);
+
+          const maxDim = Math.max(size.x, size.y, size.z) || 1;
+          const autoScale = 12 / maxDim; // 標準的な船長(約12m)に自動スケーリング
+          loaded.scale.setScalar(autoScale);
+
+          loaded.position.set(
+            -center.x * autoScale,
+            -box.min.y * autoScale - 0.3,
+            -center.z * autoScale
+          );
+
+          currentShipModel = new THREE.Group();
+          currentShipModel.add(loaded);
+          modelPivot.add(currentShipModel);
+
+          modelBadge.textContent = file.name;
+          URL.revokeObjectURL(url);
+        },
+        undefined,
+        (err) => {
+          alert("GLBの読み込みに失敗しました: " + err.message);
+          URL.revokeObjectURL(url);
+        }
+      );
+    }
+
+    dropZone.onclick = () => glbInput.click();
+    glbInput.onchange = (e) => loadGlbFile(e.target.files[0]);
+
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      if (e.dataTransfer.files.length > 0) {
+        loadGlbFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    // モデル微調整スライダー
+    const inpScale = document.getElementById("inp-scale");
+    const inpRotY = document.getElementById("inp-rotY");
+    const inpDraft = document.getElementById("inp-draft");
+
+    inpScale.oninput = () => {
+      const s = parseFloat(inpScale.value);
+      modelPivot.scale.setScalar(s);
+      document.getElementById("val-scale").textContent = s.toFixed(2);
+    };
+    inpRotY.oninput = () => {
+      const deg = parseFloat(inpRotY.value);
+      modelPivot.rotation.y = THREE.MathUtils.degToRad(deg);
+      document.getElementById("val-rotY").textContent = `${deg}°`;
+    };
+    inpDraft.oninput = () => {
+      const d = parseFloat(inpDraft.value);
+      modelPivot.position.y = d;
+      document.getElementById("val-draft").textContent = d.toFixed(2);
+    };
+
+    // --- 6. 航海状態 & カメラモード ---
+    const sim = {
+      x: 0,
+      z: 0,
+      heading: 0, // ラジアン
+      speed: 0,
+      rudder: 0,
+      time: 16.2,
+      waveHeight: 1.0,
+      followShip: true // trueでも視点回転・ズームは完全に自由。船の移動分だけ並走する
+    };
+
+    function updateSun() {
+      // 時刻(0〜24)から太陽の仰角を算出
+      const angle = ((sim.time - 6) / 24) * Math.PI * 2;
+      const elevation = Math.sin(angle) * 55;
+      const azimuth = 275;
+
+      const phi = THREE.MathUtils.degToRad(90 - elevation);
+      const theta = THREE.MathUtils.degToRad(azimuth);
+      sun.setFromSphericalCoords(1, phi, theta);
+
+      skyUniforms["sunPosition"].value.copy(sun);
+      water.material.uniforms["sunDirection"].value.copy(sun).normalize();
+      dirLight.position.copy(sun).multiplyScalar(100);
+      dirLight.intensity = elevation > -5 ? 2.2 : 0.25;
+    }
+    updateSun();
+
+    // UIイベント
+    const btnCamFollow = document.getElementById("cam-follow");
+    const btnCamFree = document.getElementById("cam-free");
+
+    btnCamFollow.onclick = () => {
+      sim.followShip = true;
+      btnCamFollow.classList.add("active");
+      btnCamFree.classList.remove("active");
+    };
+    btnCamFree.onclick = () => {
+      sim.followShip = false;
+      btnCamFree.classList.add("active");
+      btnCamFollow.classList.remove("active");
+    };
+    document.getElementById("cam-reset").onclick = () => {
+      controls.target.set(sim.x, 1.5, sim.z);
+      camera.position.set(sim.x + 18, 10, sim.z - 24);
+    };
+
+    document.getElementById("btn-up").onclick = () => (sim.speed = Math.min(30, sim.speed + 2.5));
+    document.getElementById("btn-down").onclick = () => (sim.speed = Math.max(-12, sim.speed - 2.5));
+    document.getElementById("btn-stop").onclick = () => (sim.speed = 0);
+    document.getElementById("btn-port").onclick = () => (sim.rudder = Math.max(-35, sim.rudder - 7));
+    document.getElementById("btn-center").onclick = () => (sim.rudder = 0);
+    document.getElementById("btn-stbd").onclick = () => (sim.rudder = Math.min(35, sim.rudder + 7));
 
     const inpTime = document.getElementById("inp-time");
-    const valTime = document.getElementById("val-time");
     inpTime.oninput = () => {
-      state.time = parseFloat(inpTime.value);
-      valTime.textContent = state.time.toFixed(2);
-      pushUrlIfNeeded(performance.now(), true);
+      sim.time = parseFloat(inpTime.value);
+      document.getElementById("val-time").textContent = sim.time.toFixed(2);
+      updateSun();
     };
 
-    const inpWind = document.getElementById("inp-wind");
-    const valWind = document.getElementById("val-wind");
-    inpWind.oninput = () => {
-      state.wind = parseFloat(inpWind.value);
-      valWind.textContent = state.wind.toFixed(2);
-      // 風速に応じて波・白波を連動させる例
-      state.wave = Math.max(0.2, state.wind * 0.87);
-      state.chop = Math.max(0.2, state.wind * 1.2);
-      state.foam = Math.max(0.1, state.wind * 1.05);
-      pushUrlIfNeeded(performance.now(), true);
+    const inpWave = document.getElementById("inp-wave");
+    inpWave.oninput = () => {
+      sim.waveHeight = parseFloat(inpWave.value);
+      document.getElementById("val-wave").textContent = sim.waveHeight.toFixed(2);
+      water.material.uniforms["distortionScale"].value = 1.0 + sim.waveHeight * 2.5;
     };
 
-    // 初回ロード
-    syncCameraToShip();
-    pushUrlIfNeeded(performance.now(), true);
+    // キーボード操船 (WASD)
+    const keys = {};
+    window.addEventListener("keydown", (e) => (keys[e.key.toLowerCase()] = true));
+    window.addEventListener("keyup", (e) => (keys[e.key.toLowerCase()] = false));
 
-    // シミュレーションループ（60fpsで船体計算、URL反映はスロットリング）
-    let prev = performance.now();
-    function tick(now) {
-      const dt = Math.min(0.1, (now - prev) / 1000);
-      prev = now;
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
 
-      // 速度があるときだけ舵で針路が変わる簡易操船モデル
-      const turnRate = (state.rudderDeg * 0.8) * (state.speed / 10);
-      state.headingDeg = (state.headingDeg + turnRate * dt + 360) % 360;
+    // --- 7. メインループ ---
+    const clock = new THREE.Clock();
+    const telemetry = document.getElementById("telemetry");
 
-      const rad = (state.headingDeg * Math.PI) / 180;
-      state.shipX += Math.sin(rad) * state.speed * dt;
-      state.shipZ += Math.cos(rad) * state.speed * dt;
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.1, clock.getDelta());
+      const elapsed = clock.getElapsedTime();
 
-      syncCameraToShip();
-      pushUrlIfNeeded(now, false);
+      // キーボード入力の反映
+      if (keys["w"]) sim.speed = Math.min(30, sim.speed + 8 * dt);
+      if (keys["s"]) sim.speed = Math.max(-12, sim.speed - 8 * dt);
+      if (keys["a"]) sim.rudder = Math.max(-35, sim.rudder - 45 * dt);
+      if (keys["d"]) sim.rudder = Math.min(35, sim.rudder + 45 * dt);
 
+      // 旋回と前進計算
+      const turnRate = THREE.MathUtils.degToRad(sim.rudder * 0.9) * (sim.speed / 12);
+      sim.heading += turnRate * dt;
+
+      const dx = Math.sin(sim.heading) * sim.speed * dt;
+      const dz = Math.cos(sim.heading) * sim.speed * dt;
+      sim.x += dx;
+      sim.z += dz;
+
+      // 海面シェーダーの時間進行と無限海面追従
+      water.material.uniforms["time"].value += dt * (0.4 + sim.waveHeight * 0.3);
+      water.position.x = sim.x;
+      water.position.z = sim.z;
+
+      // 船体の位置・向き・波の揺れ（ピッチ＆ロール）
+      shipRoot.position.set(
+        sim.x,
+        Math.sin(elapsed * 1.8) * 0.15 * sim.waveHeight,
+        sim.z
+      );
+      shipRoot.rotation.y = sim.heading;
+      shipRoot.rotation.x = Math.cos(elapsed * 1.5) * 0.03 * sim.waveHeight;
+      shipRoot.rotation.z =
+        Math.sin(elapsed * 1.9) * 0.04 * sim.waveHeight -
+        THREE.MathUtils.degToRad(sim.rudder) * 0.15 * (sim.speed / 20);
+
+      // カメラは固定せず、並走モード時は「船が動いた差分だけ」カメラと注視点を平行移動
+      if (sim.followShip) {
+        camera.position.x += dx;
+        camera.position.z += dz;
+        controls.target.x += dx;
+        controls.target.z += dz;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+
+      const hdgDeg = ((THREE.MathUtils.radToDeg(sim.heading) % 360) + 360) % 360;
       telemetry.innerHTML =
-        `POS: (${state.shipX.toFixed(1)}, ${state.shipZ.toFixed(1)})<br>` +
-        `HDG: ${state.headingDeg.toFixed(1)}° | RUD: ${state.rudderDeg.toFixed(0)}°<br>` +
-        `SPD: ${state.speed.toFixed(1)} kn(sim)`;
-
-      requestAnimationFrame(tick);
+        `座標: X ${sim.x.toFixed(1)}m / Z ${sim.z.toFixed(1)}m<br>` +
+        `針路: ${hdgDeg.toFixed(1)}° | 舵角: ${sim.rudder.toFixed(0)}°<br>` +
+        `船速: ${sim.speed.toFixed(1)} kt`;
     }
-    requestAnimationFrame(tick);
+
+    animate();
   </script>
 </body>
 </html>
