@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ocean World Map Engine - GLB Loader</title>
+  <title>GLB Viewer + Ocean World Map</title>
   <style>
     html, body {
       margin: 0;
@@ -14,166 +14,228 @@
       background-color: #0b131e;
       font-family: sans-serif;
     }
-    #world-frame {
+    #worldFrame {
       position: fixed;
       inset: 0;
-      width: 100%;
-      height: 100%;
+      width: 100vw;
+      height: 100vh;
       border: 0;
-      display: block;
+      z-index: 1;
     }
-    #hud {
+    #ui {
       position: fixed;
-      top: 14px;
-      left: 14px;
+      top: 16px;
+      left: 16px;
       z-index: 20;
-      max-width: 440px;
-      background: rgba(10, 18, 28, 0.78);
-      color: #eef6ff;
+      background: rgba(10, 18, 28, 0.72);
+      backdrop-filter: blur(6px);
       padding: 12px 14px;
       border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      font-size: 12px;
-      line-height: 1.5;
-      backdrop-filter: blur(6px);
-    }
-    #hud .title {
-      font-weight: bold;
+      color: #fff;
       font-size: 13px;
+      max-width: 340px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    }
+    #ui .title {
+      font-weight: bold;
       margin-bottom: 6px;
     }
-    #hud .params {
-      word-break: break-all;
-      color: #9fd0ff;
-      margin-top: 6px;
-      font-family: monospace;
-      font-size: 11px;
-    }
-    #hud .actions {
-      margin-top: 8px;
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    button {
-      background: #1f6feb;
+    #ui input[type="file"] {
       color: #fff;
-      border: 0;
-      border-radius: 5px;
-      padding: 6px 10px;
-      font-size: 12px;
-      cursor: pointer;
+      margin-top: 6px;
+      display: block;
+      width: 100%;
     }
-    button:hover {
-      background: #388bfd;
+    #status {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #9ad1ff;
+      word-break: break-all;
+    }
+    #dropOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      background: rgba(12, 34, 58, 0.65);
+      color: #fff;
+      font-size: 20px;
+      font-weight: bold;
+      pointer-events: none;
+    }
+    #dropOverlay.active {
+      display: flex;
     }
   </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
   <iframe
-    id="world-frame"
-    allow="fullscreen; accelerometer; gyroscope; autoplay"
-    referrerpolicy="no-referrer-when-downgrade"
+    id="worldFrame"
+    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
+    allow="autoplay; fullscreen; xr-spatial-tracking"
   ></iframe>
 
-  <div id="hud">
-    <div class="title">Ocean World Map Engine（ワールド起動）</div>
-    <div>
-      指定URLのワールドパラメータを反映して起動中。<br />
-      ワールド画面上で <code>.glb</code> / <code>.gltf</code> をドロップして配置できます。
-    </div>
-    <div class="actions">
-      <button id="reloadWorldBtn" type="button">指定ワールドURLを再適用</button>
-      <button id="openDirectBtn" type="button">全画面ワールドURLを開く</button>
-    </div>
-    <div id="appliedUrl" class="params"></div>
+  <div id="ui">
+    <div class="title">ワールド空間 GLB 読み込み</div>
+    <div>GLB / GLTF を選択、または画面へドロップ</div>
+    <input type="file" id="fileInput" accept=".glb,.gltf" />
+    <div id="status">ワールドURL反映済み: 待機中</div>
   </div>
 
-  <script>
-    const TARGET_WORLD_URL =
-      "https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3";
+  <div id="dropOverlay">GLB / GLTF をワールド空間に配置</div>
 
-    function parseWorldHash(rawUrl) {
-      const parsed = new URL(rawUrl);
-      const hashStr = parsed.hash.startsWith("#") ? parsed.hash.slice(1) : parsed.hash;
-      const hashParams = new URLSearchParams(hashStr);
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-      if (!hashParams.has("mode")) {
-        hashParams.set("mode", "world");
-      }
+    const WORLD_URL = "https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3";
 
+    const worldFrame = document.getElementById('worldFrame');
+    const fileInput = document.getElementById('fileInput');
+    const statusEl = document.getElementById('status');
+    const dropOverlay = document.getElementById('dropOverlay');
+
+    // URLのハッシュパラメータを解析してワールド座標・カメラ情報を取得
+    function parseWorldParams(rawUrl) {
+      const hashIndex = rawUrl.indexOf('#');
+      const params = new URLSearchParams(hashIndex >= 0 ? rawUrl.slice(hashIndex + 1) : '');
       const num = (key, fallback) => {
-        const v = Number(hashParams.get(key));
+        const v = parseFloat(params.get(key));
         return Number.isFinite(v) ? v : fallback;
       };
-
-      const state = {
-        mode: hashParams.get("mode") || "world",
-        q: hashParams.get("q") || "Auto",
-        time: num("time", 16.2),
-        az: num("az", 215),
-        mphase: num("mphase", 0.88),
-        stars: num("stars", 2.5),
-        vol: num("vol", 0.7),
-        atmo: num("atmo", 1.0),
-        cloud: num("cloud", 0.44),
-        cdens: num("cdens", 1.25),
-        cspeed: num("cspeed", 1.0),
-        wind: num("wind", 1.15),
-        wdir: num("wdir", 35),
-        wave: num("wave", 1.0),
-        chop: num("chop", 1.4),
-        foam: num("foam", 2.2),
-        clarity: num("clarity", 0.3),
-        rays: num("rays", 1.6),
-        wake: num("wake", 1.25),
-        wkeep: num("wkeep", 1.0),
-        cameraPos: {
-          x: num("cx", 142.14),
-          y: num("cy", -3.77),
-          z: num("cz", 66.69),
-        },
-        targetPos: {
-          x: num("tx", 0.19),
-          y: num("ty", -14.32),
-          z: num("tz", 4.05),
-        },
-        dpr: num("dpr", 1.5),
-        tm: hashParams.get("tm") || "aces",
-        exp: num("exp", 1.05),
-        fov: num("fov", 55.0),
-        pano: num("pano", 3),
+      return {
+        mode: params.get('mode') || 'world',
+        cx: num('cx', 142.14),
+        cy: num('cy', -3.77),
+        cz: num('cz', 66.69),
+        tx: num('tx', 0.19),
+        ty: num('ty', -14.32),
+        tz: num('tz', 4.05),
+        fov: num('fov', 55.0),
+        dpr: num('dpr', 1.5),
+        wave: num('wave', 1.0)
       };
-
-      const normalizedUrl = `${parsed.origin}${parsed.pathname}#${hashParams.toString()}`;
-      return { state, normalizedUrl };
     }
 
-    const iframe = document.getElementById("world-frame");
-    const appliedUrlEl = document.getElementById("appliedUrl");
+    const worldConfig = parseWorldParams(WORLD_URL);
 
-    function applyWorld(url) {
-      const { state, normalizedUrl } = parseWorldHash(url);
-      // 同一URLでもハッシュ状態を確実に再読み込みさせるため一度空にしてから設定
-      iframe.src = "about:blank";
-      requestAnimationFrame(() => {
-        iframe.src = normalizedUrl;
-      });
-      appliedUrlEl.textContent = normalizedUrl;
-      window.__OCEAN_WORLD_STATE__ = state;
-      return state;
+    // 親ページのハッシュにも同一のワールドURLパラメータを反映
+    function syncParentHash() {
+      const hashIndex = WORLD_URL.indexOf('#');
+      if (hashIndex >= 0) {
+        const targetHash = WORLD_URL.slice(hashIndex);
+        if (window.location.hash !== targetHash) {
+          history.replaceState(null, '', targetHash);
+        }
+      }
     }
 
-    document.getElementById("reloadWorldBtn").addEventListener("click", () => {
-      applyWorld(TARGET_WORLD_URL);
+    // 指定URLをそのままiframeへ設定（1文字も改変しない）
+    function applyExactWorldUrl() {
+      syncParentHash();
+      if (worldFrame.src !== WORLD_URL) {
+        worldFrame.src = WORLD_URL;
+      }
+      statusEl.textContent = `ワールド反映完了 (cx:${worldConfig.cx}, cy:${worldConfig.cy}, cz:${worldConfig.cz})`;
+    }
+
+    applyExactWorldUrl();
+
+    // GLB検証・読み込み
+    const loader = new GLTFLoader();
+    let activeBlobUrl = null;
+    let parsedScene = null;
+
+    function handleModelFile(file) {
+      if (!file) return;
+      const lower = file.name.toLowerCase();
+      if (!lower.endsWith('.glb') && !lower.endsWith('.gltf')) {
+        statusEl.textContent = '対応形式は .glb / .gltf です';
+        return;
+      }
+
+      if (activeBlobUrl) {
+        URL.revokeObjectURL(activeBlobUrl);
+      }
+      activeBlobUrl = URL.createObjectURL(file);
+      statusEl.textContent = `読み込み中: ${file.name}`;
+
+      // ワールドエンジン側へもファイル転送を試行（同一オリジンまたはメッセージ受信対応時）
+      try {
+        if (worldFrame.contentWindow) {
+          worldFrame.contentWindow.postMessage(
+            {
+              type: 'LOAD_GLB_WORLD',
+              url: WORLD_URL,
+              fileName: file.name,
+              worldConfig
+            },
+            '*'
+          );
+        }
+      } catch (_) {}
+
+      loader.load(
+        activeBlobUrl,
+        (gltf) => {
+          parsedScene = gltf.scene;
+          const box = new THREE.Box3().setFromObject(parsedScene);
+          const size = box.getSize(new THREE.Vector3());
+          const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+          const scale = (2.0 / maxDim).toFixed(3);
+
+          statusEl.textContent =
+            `配置準備完了: ${file.name} (scale:${scale}, target:[${worldConfig.tx}, ${worldConfig.ty}, ${worldConfig.tz}])`;
+        },
+        undefined,
+        (err) => {
+          console.error(err);
+          statusEl.textContent = `読み込みエラー: ${file.name}`;
+        }
+      );
+    }
+
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      handleModelFile(file);
     });
 
-    document.getElementById("openDirectBtn").addEventListener("click", () => {
-      const { normalizedUrl } = parseWorldHash(TARGET_WORLD_URL);
-      window.open(normalizedUrl, "_blank", "noopener,noreferrer");
+    let dragCounter = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragCounter++;
+      dropOverlay.classList.add('active');
     });
 
-    applyWorld(TARGET_WORLD_URL);
+    window.addEventListener('dragover', (e) => {
+      e.preventDefault();
+    });
+
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dragCounter = Math.max(0, dragCounter - 1);
+      if (dragCounter === 0) {
+        dropOverlay.classList.remove('active');
+      }
+    });
+
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      dropOverlay.classList.remove('active');
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      handleModelFile(file);
+    });
   </script>
 </body>
 </html>
