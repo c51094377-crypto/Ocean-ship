@@ -165,8 +165,10 @@
       });
     })();
 
-    // GLB内の「人」という名前のPerspectiveCameraへ自動切替し、首を回すように一人称視点操作する
+    // GLB内の「人」という名前のPerspectiveCameraへ自動切替し、首を回すように一人称視点操作する（CキーでURL側カメラと切替）
     (function switchToPersonCameraAndHeadLook() {
+      let usePersonCamera = true;
+      let worldCamera = null;
       let activePersonCam = null;
       let yaw = 0;
       let pitch = 0;
@@ -175,20 +177,58 @@
       let lastY = 0;
       let hookedRender = false;
       let boundDoc = null;
+      let boundParentKey = false;
+
+      function toggleCameraMode() {
+        usePersonCamera = !usePersonCamera;
+        isDragging = false;
+        try {
+          const win = mapFrame.contentWindow;
+          if (!win) return;
+          if (!usePersonCamera && worldCamera) {
+            win.camera = worldCamera;
+            if (win.controls) {
+              win.controls.object = worldCamera;
+              win.controls.enabled = true;
+            }
+          } else if (usePersonCamera && activePersonCam) {
+            win.camera = activePersonCam;
+            if (win.controls) {
+              win.controls.enabled = false;
+            }
+          }
+        } catch (e) {}
+      }
+
+      function onKeyDown(e) {
+        if (e.repeat) return;
+        const tag = e.target && e.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (e.key === 'c' || e.key === 'C' || e.code === 'KeyC') {
+          toggleCameraMode();
+        }
+      }
+
+      if (!boundParentKey) {
+        window.addEventListener('keydown', onKeyDown, true);
+        boundParentKey = true;
+      }
 
       function bindLookControls(doc) {
         if (!doc || boundDoc === doc) return;
         boundDoc = doc;
 
+        doc.addEventListener('keydown', onKeyDown, true);
+
         doc.addEventListener('pointerdown', (e) => {
-          if (!activePersonCam) return;
+          if (!usePersonCamera || !activePersonCam) return;
           isDragging = true;
           lastX = e.clientX;
           lastY = e.clientY;
         }, true);
 
         doc.addEventListener('pointermove', (e) => {
-          if (!activePersonCam || !isDragging) return;
+          if (!usePersonCamera || !activePersonCam || !isDragging) return;
           const dx = e.clientX - lastX;
           const dy = e.clientY - lastY;
           lastX = e.clientX;
@@ -224,8 +264,18 @@
             }
           });
 
+          if (!worldCamera && win.camera && win.camera !== foundCam) {
+            worldCamera = win.camera;
+          }
+
           if (!foundCam) {
             activePersonCam = null;
+            if (worldCamera && win.camera !== worldCamera) {
+              win.camera = worldCamera;
+            }
+            if (win.controls) {
+              win.controls.enabled = true;
+            }
             return;
           }
 
@@ -234,37 +284,51 @@
             activePersonCam.rotation.order = 'YXZ';
             yaw = activePersonCam.rotation.y || 0;
             pitch = activePersonCam.rotation.x || 0;
+          }
 
-            // OrbitControls等の外部カメラ制御を無効化
+          if (usePersonCamera) {
+            // 首を回すようにその場でYaw/Pitch回転を適用
+            activePersonCam.rotation.order = 'YXZ';
+            activePersonCam.rotation.y = yaw;
+            activePersonCam.rotation.x = pitch;
+
+            // アスペクト比を画面に合わせる
+            const canvas = doc.querySelector('canvas');
+            if (canvas && canvas.clientWidth && canvas.clientHeight) {
+              const aspect = canvas.clientWidth / canvas.clientHeight;
+              if (Math.abs(activePersonCam.aspect - aspect) > 0.001) {
+                activePersonCam.aspect = aspect;
+                activePersonCam.updateProjectionMatrix();
+              }
+            }
+
             if (win.controls) {
               win.controls.enabled = false;
             }
             if (win.camera !== activePersonCam) {
               win.camera = activePersonCam;
             }
-          }
-
-          // 首を回すようにその場でYaw/Pitch回転を適用
-          activePersonCam.rotation.order = 'YXZ';
-          activePersonCam.rotation.y = yaw;
-          activePersonCam.rotation.x = pitch;
-
-          // アスペクト比を画面に合わせる
-          const canvas = doc.querySelector('canvas');
-          if (canvas && canvas.clientWidth && canvas.clientHeight) {
-            const aspect = canvas.clientWidth / canvas.clientHeight;
-            if (Math.abs(activePersonCam.aspect - aspect) > 0.001) {
-              activePersonCam.aspect = aspect;
-              activePersonCam.updateProjectionMatrix();
+          } else {
+            if (worldCamera) {
+              if (win.camera !== worldCamera) {
+                win.camera = worldCamera;
+              }
+              if (win.controls) {
+                win.controls.object = worldCamera;
+                win.controls.enabled = true;
+              }
             }
           }
 
-          // レンダラーの描画カメラを「人」カメラに差し替え
+          // レンダラーの描画カメラをモードに応じて切替
           if (win.renderer && win.renderer.render && !hookedRender) {
             const origRender = win.renderer.render.bind(win.renderer);
             win.renderer.render = function (scn, cam) {
-              if (activePersonCam) {
+              if (usePersonCamera && activePersonCam) {
                 return origRender(scn, activePersonCam);
+              }
+              if (!usePersonCamera && worldCamera) {
+                return origRender(scn, worldCamera);
               }
               return origRender(scn, cam);
             };
