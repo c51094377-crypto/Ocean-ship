@@ -106,57 +106,63 @@
       sendFileToMap(file);
     });
 
-    // ワールドの太陽ライトをGLBモデルのメイン光源として優先適用する
-    (function prioritizeSunLightForGLB() {
-      function syncSunLight() {
+    // マップ側の追加ライトを削除し、URLの太陽（DirectionalLight）と環境マップ（PMREM/IBL）をメインにして黒潰れを防ぐ
+    (function syncSunLightAndPreventBlackout() {
+      function applySceneLighting() {
         try {
           const win = mapFrame.contentWindow;
           const scene = win && (win.scene || win.__THREE_SCENE__);
-          if (!scene || !scene.traverse) return;
+          if (!scene) return false;
 
           let sunLight = null;
           const extraLights = [];
 
           scene.traverse((obj) => {
-            if (!obj.isLight) return;
-            if (obj.isDirectionalLight && !sunLight) {
-              sunLight = obj;
-            } else if (obj.isDirectionalLight || obj.isPointLight || obj.isSpotLight) {
-              extraLights.push(obj);
+            if (obj.isLight) {
+              if (!sunLight && obj.isDirectionalLight) {
+                sunLight = obj;
+              } else {
+                extraLights.push(obj);
+              }
             }
           });
 
-          if (sunLight) {
-            sunLight.castShadow = true;
-            sunLight.intensity = Math.max(sunLight.intensity, 3.0);
-            for (const light of extraLights) {
-              light.intensity = 0;
+          // URLの太陽以外の不要なライトを削除
+          for (const light of extraLights) {
+            if (light.parent) {
+              light.parent.remove(light);
             }
           }
 
-          // GLBマテリアルを太陽の直接光・環境光に反応するよう調整
+          // 太陽ライトをメインに設定し、環境光・環境マップで真っ黒になるのを防止
+          if (sunLight) {
+            sunLight.intensity = Math.max(sunLight.intensity || 1.0, 2.2);
+          }
+
           scene.traverse((obj) => {
             if (obj.isMesh && obj.material) {
-              const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
-              for (const mat of materials) {
-                if ('envMapIntensity' in mat) {
-                  mat.envMapIntensity = 0.25;
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const mat of mats) {
+                if (scene.environment && !mat.envMap) {
+                  mat.envMap = scene.environment;
+                }
+                if (mat.envMap) {
+                  mat.envMapIntensity = Math.max(mat.envMapIntensity || 1.0, 1.0);
                 }
                 mat.needsUpdate = true;
               }
             }
           });
+
+          return true;
         } catch (e) {
-          // クロスオリジンまたは初期化前はスキップ
+          return false;
         }
       }
 
-      mapFrame.addEventListener('load', syncSunLight);
-      fileInput.addEventListener('change', () => {
-        setTimeout(syncSunLight, 300);
-        setTimeout(syncSunLight, 1000);
+      mapFrame.addEventListener('load', () => {
+        setInterval(applySceneLighting, 500);
       });
-      setInterval(syncSunLight, 1500);
     })();
   </script>
 </body>
