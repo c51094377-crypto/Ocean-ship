@@ -66,6 +66,7 @@
     <div>GLBを選択、または画面へドロップ</div>
     <input type="file" id="fileInput" accept=".glb,.gltf" />
     <div class="hint">※左ドラッグ回転 / 右ドラッグ移動 / ホイールズーム</div>
+    <button id="camToggleBtn" type="button" style="margin-top:8px;padding:6px 10px;border-radius:6px;border:1px solid rgba(255,255,255,0.3);background:#1e3a5f;color:#fff;font-size:12px;cursor:pointer;width:100%;">カメラ切替: 自動待機中 (Cキー)</button>
   </div>
 
   <iframe
@@ -177,6 +178,8 @@
 
       const keys = {};
       let activeHumanCam = null;
+      let detectedHumanCam = null;
+      let useHumanCamera = true;
       let capturedScene = null;
       let capturedMainCam = null;
       let capturedRenderer = null;
@@ -194,6 +197,47 @@
       // 揺れている船上での追従用（直前フレームで乗っていたメッシュとローカル座標）
       let standingMesh = null;
       let standingLocalPos = null;
+
+      const camToggleBtn = document.getElementById('camToggleBtn');
+      function updateCamToggleUI() {
+        if (!camToggleBtn) return;
+        if (!detectedHumanCam) {
+          camToggleBtn.textContent = 'カメラ切替: 人カメラ未検出 (Cキー)';
+        } else if (useHumanCamera) {
+          camToggleBtn.textContent = 'カメラ: 人カメラ (CでURLカメラへ)';
+        } else {
+          camToggleBtn.textContent = 'カメラ: URLカメラ (Cで人カメラへ)';
+        }
+      }
+
+      function toggleCameraMode() {
+        useHumanCamera = !useHumanCamera;
+        try {
+          const win = mapFrame.contentWindow;
+          if (!useHumanCamera) {
+            activeHumanCam = null;
+            if (win) {
+              if (capturedMainCam) {
+                if (win.camera) win.camera = capturedMainCam;
+                if (win.__THREE_CAMERA__) win.__THREE_CAMERA__ = capturedMainCam;
+              }
+              if (win.controls) win.controls.enabled = true;
+              if (win.orbitControls) win.orbitControls.enabled = true;
+              if (win.document && win.document.pointerLockElement) {
+                win.document.exitPointerLock();
+              }
+            }
+            syncMapCameraDropdown(win, false);
+          } else if (win && capturedScene && detectedHumanCam) {
+            activateHumanCamera(win, capturedScene, detectedHumanCam);
+          }
+        } catch (e) {}
+        updateCamToggleUI();
+      }
+
+      if (camToggleBtn) {
+        camToggleBtn.addEventListener('click', toggleCameraMode);
+      }
 
       // URLパラメータと一致する海面高さ計算
       const WIND_RAD = (35 * Math.PI) / 180;
@@ -217,6 +261,9 @@
 
         targetWin.addEventListener('keydown', (e) => {
           keys[e.code] = true;
+          if (e.code === 'KeyC' && !e.repeat) {
+            toggleCameraMode();
+          }
         });
         targetWin.addEventListener('keyup', (e) => {
           keys[e.code] = false;
@@ -288,14 +335,14 @@
             if (scene && scene.isScene) {
               capturedScene = scene;
             }
-            if (camera && camera.isCamera && camera !== activeHumanCam) {
+            if (camera && camera.isCamera && camera !== activeHumanCam && camera !== detectedHumanCam) {
               capturedMainCam = camera;
             }
 
             // マップUI側のカメラ選択ドロップダウンがあれば自動同期
-            syncMapCameraDropdown(win);
+            syncMapCameraDropdown(win, useHumanCamera);
 
-            const targetCam = activeHumanCam || camera;
+            const targetCam = (useHumanCamera && activeHumanCam) ? activeHumanCam : camera;
             if (targetCam && targetCam.isPerspectiveCamera && this.domElement) {
               const w = this.domElement.clientWidth || win.innerWidth;
               const h = this.domElement.clientHeight || win.innerHeight;
@@ -355,21 +402,29 @@
       });
 
       // マップエンジン側のカメラ切替UI（「カメラ」セレクトボックス等）にも「人カメラ」があれば選択させる
-      function syncMapCameraDropdown(win) {
+      function syncMapCameraDropdown(win, toHuman = true) {
         try {
           const doc = win.document;
           if (!doc) return;
           const selects = doc.querySelectorAll('select');
           for (const sel of selects) {
+            let humanIdx = -1;
+            let defaultIdx = -1;
             for (let i = 0; i < sel.options.length; i++) {
               const opt = sel.options[i];
               if (isHumanCameraName(opt.text) || isHumanCameraName(opt.value)) {
-                if (sel.selectedIndex !== i) {
-                  sel.selectedIndex = i;
-                  sel.dispatchEvent(new Event('change', { bubbles: true }));
-                }
-                return;
+                humanIdx = i;
+              } else if (defaultIdx === -1) {
+                defaultIdx = i;
               }
+            }
+            if (humanIdx !== -1) {
+              const targetIdx = toHuman ? humanIdx : (defaultIdx !== -1 ? defaultIdx : 0);
+              if (sel.selectedIndex !== targetIdx) {
+                sel.selectedIndex = targetIdx;
+                sel.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+              return;
             }
           }
         } catch (e) {}
@@ -421,7 +476,7 @@
       // マップ側のアクティブカメラを「人カメラ」へ差し替え
       function activateHumanCamera(win, scene, cam) {
         if (activeHumanCam === cam) {
-          // 毎フレームメインカメラの位置・向きも同期（エンジン側がメインカメラを使う場合の保険）
+          // URL側のメインカメラが有効なまま描画されても「人カメラ」と同じ視点になるよう同期
           if (capturedMainCam && capturedMainCam !== cam) {
             capturedMainCam.position.copy(cam.position);
             capturedMainCam.quaternion.copy(cam.quaternion);
@@ -433,6 +488,7 @@
           return;
         }
         activeHumanCam = cam;
+        updateCamToggleUI();
 
         // 親の階層から切り離しワールド座標系で自由移動できるようにする
         scene.updateMatrixWorld(true);
@@ -456,7 +512,7 @@
         if (win.controls) win.controls.enabled = false;
         if (win.orbitControls) win.orbitControls.enabled = false;
 
-        syncMapCameraDropdown(win);
+        syncMapCameraDropdown(win, true);
       }
 
       function updateFPSPhysics(now) {
@@ -475,9 +531,13 @@
           const scene = capturedScene || win.scene || win.__THREE_SCENE__;
           if (!scene) return;
 
-          // 「人カメラ」がロードされたら自動で切り替え
+          // 「人カメラ」を検索
           const humanCam = findHumanCamera(scene);
-          if (!humanCam) {
+          if (detectedHumanCam !== humanCam) {
+            detectedHumanCam = humanCam;
+            updateCamToggleUI();
+          }
+          if (!humanCam || !useHumanCamera) {
             activeHumanCam = null;
             return;
           }
