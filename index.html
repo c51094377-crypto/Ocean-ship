@@ -177,6 +177,9 @@
 
       const keys = {};
       let activeHumanCam = null;
+      let capturedScene = null;
+      let capturedMainCam = null;
+      let capturedRenderer = null;
       let yaw = 0;
       let pitch = 0;
       let vy = 0;
@@ -267,12 +270,124 @@
 
       bindInputEvents(window);
 
-      // 「人カメラ」を検索して取得
+      // WebGLコンテキストまたはThree.jsオブジェクトからシーンとカメラを確実に捕捉するフック
+      function installSceneCaptureHooks(win) {
+        if (!win || win.__sceneHookInstalled) return;
+        win.__sceneHookInstalled = true;
+
+        // 1. THREE.WebGLRenderer.prototype.render をフックして内部シーン・メインカメラを捕捉＆乗っ取り
+        function hookThreePrototype() {
+          if (!win.THREE || !win.THREE.WebGLRenderer) return false;
+          const proto = win.THREE.WebGLRenderer.prototype;
+          if (proto.__humanCamRenderPatched) return true;
+          proto.__humanCamRenderPatched = true;
+
+          const origRender = proto.render;
+          proto.render = function (scene, camera, ...rest) {
+            capturedRenderer = this;
+            if (scene && scene.isScene) {
+              capturedScene = scene;
+            }
+            if (camera && camera.isCamera && camera !== activeHumanCam) {
+              capturedMainCam = camera;
+            }
+
+            // マップUI側のカメラ選択ドロップダウンがあれば自動同期
+            syncMapCameraDropdown(win);
+
+            const targetCam = activeHumanCam || camera;
+            if (targetCam && targetCam.isPerspectiveCamera && this.domElement) {
+              const w = this.domElement.clientWidth || win.innerWidth;
+              const h = this.domElement.clientHeight || win.innerHeight;
+              if (w > 0 && h > 0 && Math.abs(targetCam.aspect - w / h) > 0.001) {
+                targetCam.aspect = w / h;
+                targetCam.updateProjectionMatrix();
+              }
+            }
+            return origRender.call(this, scene, targetCam, ...rest);
+          };
+          return true;
+        }
+
+        if (!hookThreePrototype()) {
+          const hookTimer = setInterval(() => {
+            if (hookThreePrototype()) clearInterval(hookTimer);
+          }, 50);
+        }
+
+        // 2. Object3D.prototype.add も監視し、GLB内の「人カメラ」が追加された瞬間に即捕捉
+        const patchAdd = () => {
+          if (!win.THREE || !win.THREE.Object3D) return false;
+          const objProto = win.THREE.Object3D.prototype;
+          if (objProto.__humanCamAddPatched) return true;
+          objProto.__humanCamAddPatched = true;
+
+          const origAdd = objProto.add;
+          objProto.add = function (...objects) {
+            const res = origAdd.apply(this, objects);
+            for (const obj of objects) {
+              if (obj && typeof obj.traverse === 'function') {
+                obj.traverse((child) => {
+                  if (child.isCamera && isHumanCameraName(child.name)) {
+                    let root = this;
+                    while (root.parent) root = root.parent;
+                    if (root.isScene) capturedScene = root;
+                  }
+                });
+              }
+            }
+            return res;
+          };
+          return true;
+        };
+
+        if (!patchAdd()) {
+          const addTimer = setInterval(() => {
+            if (patchAdd()) clearInterval(addTimer);
+          }, 50);
+        }
+      }
+
+      mapFrame.addEventListener('load', () => {
+        try {
+          installSceneCaptureHooks(mapFrame.contentWindow);
+        } catch (e) {}
+      });
+
+      // マップエンジン側のカメラ切替UI（「カメラ」セレクトボックス等）にも「人カメラ」があれば選択させる
+      function syncMapCameraDropdown(win) {
+        try {
+          const doc = win.document;
+          if (!doc) return;
+          const selects = doc.querySelectorAll('select');
+          for (const sel of selects) {
+            for (let i = 0; i < sel.options.length; i++) {
+              const opt = sel.options[i];
+              if (isHumanCameraName(opt.text) || isHumanCameraName(opt.value)) {
+                if (sel.selectedIndex !== i) {
+                  sel.selectedIndex = i;
+                  sel.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+                return;
+              }
+            }
+          }
+        } catch (e) {}
+      }
+
+      function isHumanCameraName(name) {
+        if (!name) return false;
+        const normalized = String(name).replace(/\s+/g, '');
+        return normalized.includes('人カメラ');
+      }
+
+      // 「人カメラ」を検索して取得（カメラ本体またはカメラの親ノード名も許容）
       function findHumanCamera(scene) {
         if (!scene) return null;
         let found = null;
         scene.traverse((obj) => {
-          if (!found && obj.isCamera && obj.name && obj.name.includes('人カメラ')) {
+          if (found) return;
+          if (obj.isCamera && (isHumanCameraName(obj.name) || (obj.parent && isHumanCameraName(obj.parent.name)))) {
             found = obj;
           }
         });
@@ -291,7 +406,6 @@
             !obj.userData.isOceanWaterSurface &&
             obj !== cam
           ) {
-            // 遠景スカイドームや超巨大海面プレーンを除外（境界半径が極端に大きいもの）
             if (!obj.geometry.boundingSphere) {
               obj.geometry.computeBoundingSphere();
             }
@@ -306,7 +420,18 @@
 
       // マップ側のアクティブカメラを「人カメラ」へ差し替え
       function activateHumanCamera(win, scene, cam) {
-        if (activeHumanCam === cam) return;
+        if (activeHumanCam === cam) {
+          // 毎フレームメインカメラの位置・向きも同期（エンジン側がメインカメラを使う場合の保険）
+          if (capturedMainCam && capturedMainCam !== cam) {
+            capturedMainCam.position.copy(cam.position);
+            capturedMainCam.quaternion.copy(cam.quaternion);
+            if (cam.fov && capturedMainCam.fov !== cam.fov) {
+              capturedMainCam.fov = cam.fov;
+              capturedMainCam.updateProjectionMatrix();
+            }
+          }
+          return;
+        }
         activeHumanCam = cam;
 
         // 親の階層から切り離しワールド座標系で自由移動できるようにする
@@ -331,23 +456,7 @@
         if (win.controls) win.controls.enabled = false;
         if (win.orbitControls) win.orbitControls.enabled = false;
 
-        // renderer.render をフックして必ず「人カメラ」で描画させる
-        if (win.renderer && !win.renderer.__humanCamHooked) {
-          const origRender = win.renderer.render.bind(win.renderer);
-          win.renderer.render = function (sc, c, ...rest) {
-            const targetCam = activeHumanCam || c;
-            if (targetCam && targetCam.isPerspectiveCamera && this.domElement) {
-              const w = this.domElement.clientWidth || window.innerWidth;
-              const h = this.domElement.clientHeight || window.innerHeight;
-              if (w > 0 && h > 0 && Math.abs(targetCam.aspect - w / h) > 0.001) {
-                targetCam.aspect = w / h;
-                targetCam.updateProjectionMatrix();
-              }
-            }
-            return origRender(sc, targetCam, ...rest);
-          };
-          win.renderer.__humanCamHooked = true;
-        }
+        syncMapCameraDropdown(win);
       }
 
       function updateFPSPhysics(now) {
@@ -358,10 +467,12 @@
 
         try {
           const win = mapFrame.contentWindow;
-          if (!win || !win.THREE) return;
+          if (!win) return;
+          installSceneCaptureHooks(win);
+          if (!win.THREE) return;
           bindInputEvents(win);
 
-          const scene = win.scene || win.__THREE_SCENE__;
+          const scene = capturedScene || win.scene || win.__THREE_SCENE__;
           if (!scene) return;
 
           // 「人カメラ」がロードされたら自動で切り替え
