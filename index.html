@@ -3,319 +3,161 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>World GLB Loader</title>
+  <title>Ocean World Map + GLB Viewer</title>
   <style>
-    * {
+- {
       box-sizing: border-box;
-      margin: 0;
-      padding: 0;
     }
     html, body {
+      margin: 0;
+      padding: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: #09111e;
-      font-family: system-ui, -apple-system, sans-serif;
+      background-color: #000;
+      font-family: sans-serif;
     }
-    #worldFrame {
+    /* 指定パラメータ付きOcean World Mapを全画面展開 */
+    #mapFrame {
       position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
       border: none;
       z-index: 1;
     }
-    #modelCanvas {
+    /* GLB読み込み用コントロールUI */
+    #ui {
       position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      display: block;
-      z-index: 2;
-      pointer-events: auto;
-    }
-    #controlsBar {
-      position: fixed;
-      top: 12px;
-      left: 12px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
+      top: 16px;
+      left: 16px;
       z-index: 10;
-    }
-    #fileInput {
-      display: none;
-    }
-    .btn {
-      padding: 8px 12px;
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      border-radius: 6px;
-      background: rgba(15, 23, 38, 0.85);
-      color: #eef4fb;
+      background: rgba(10, 15, 25, 0.78);
+      backdrop-filter: blur(6px);
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #fff;
       font-size: 13px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    }
+    #ui strong {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 14px;
+    }
+    input[type="file"] {
+      color: #fff;
+      margin-top: 4px;
+      display: block;
       cursor: pointer;
     }
-    .btn:hover {
-      background: rgba(28, 42, 68, 0.95);
-    }
-    .btn.active {
-      border-color: #6ab7ff;
-      background: rgba(34, 72, 118, 0.92);
-    }
-    #status {
-      padding: 8px 12px;
-      border-radius: 6px;
-      background: rgba(9, 14, 24, 0.8);
-      color: #eef4fb;
-      font-size: 13px;
-      pointer-events: none;
+    .hint {
+      margin-top: 6px;
+      font-size: 11px;
+      color: #b0c4de;
     }
   </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
-      }
-    }
-  </script>
 </head>
 <body>
-  <iframe
-    id="worldFrame"
-    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.55&rays=1.25&wake=2.50&wkeep=2.50&cx=-0.91&cy=11.36&cz=39.91&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-    title="World Map"
-    allow="fullscreen"
-  ></iframe>
-
-  <canvas id="modelCanvas"></canvas>
-
-  <div id="controlsBar">
-    <label for="fileInput" class="btn">GLBを選択</label>
-    <input id="fileInput" type="file" accept=".glb,model/gltf-binary" />
-    <button id="toggleInputBtn" type="button" class="btn">操作対象: GLBモデル</button>
-    <button id="syncWorldBtn" type="button" class="btn">ワールドへ送信</button>
-    <div id="status">待機中</div>
+  <div id="ui">
+    <strong>GLBモデル配置</strong>
+    <div>GLBを選択、または画面へドロップ</div>
+    <input type="file" id="fileInput" accept=".glb,.gltf" />
+    <div class="hint">※左ドラッグ回転 / 右ドラッグ移動 / ホイールズーム</div>
   </div>
 
-  <script type="module">
-    import * as THREE from 'three';
-    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+  <iframe
+    id="mapFrame"
+    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
+    allow="autoplay; fullscreen"
+  ></iframe>
 
-    const WORLD_URL =
-      'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.55&rays=1.25&wake=2.50&wkeep=2.50&cx=-0.91&cy=11.36&cz=39.91&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
-    const DEFAULT_MODEL_URL = './model.glb';
-
-    const worldFrame = document.getElementById('worldFrame');
-    const canvas = document.getElementById('modelCanvas');
+  <script>
+    const mapFrame = document.getElementById('mapFrame');
     const fileInput = document.getElementById('fileInput');
-    const toggleInputBtn = document.getElementById('toggleInputBtn');
-    const syncWorldBtn = document.getElementById('syncWorldBtn');
-    const statusEl = document.getElementById('status');
 
-    worldFrame.src = WORLD_URL;
+    // 選択されたGLBファイルをマップ側のdropイベントとして転送して空間配置させる
+    function sendFileToMap(file) {
+      if (!file) return;
+      try {
+        const win = mapFrame.contentWindow;
+        const doc = mapFrame.contentDocument || win.document;
+        const dataTransfer = new DataTransfer();
+        dataTransfer.items.add(file);
 
-    const scene = new THREE.Scene();
+        const dropEvent = new DragEvent('drop', {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer: dataTransfer
+        });
 
-    const camera = new THREE.PerspectiveCamera(
-      55,
-      window.innerWidth / window.innerHeight,
-      0.01,
-      2000
-    );
-    // ワールドURLのカメラ座標（cx, cy, cz）とターゲット（tx, ty, tz）に合わせた初期値
-    camera.position.set(-0.91, 11.36, 39.91);
+        const target = doc.querySelector('canvas') || doc.body;
+        target.dispatchEvent(dropEvent);
+      } catch (e) {
+        // 異なるドメイン(クロスオリジン)で運用している場合のフォールバック案内
+        alert('別ドメインから開いているためファイル選択ボタンからは直接転送できません。GLBファイルを直接マップ画面へドラッグ＆ドロップしてください。');
+      }
+    }
 
-    const renderer = new THREE.WebGLRenderer({
-      canvas,
-      antialias: true,
-      alpha: true
+    fileInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      sendFileToMap(file);
     });
-    renderer.setClearColor(0x000000, 0);
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
 
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0.0, 2.5, 0.0);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.05;
-    controls.update();
+    // ワールドの太陽ライトをGLBモデルのメイン光源として優先適用する
+    (function prioritizeSunLightForGLB() {
+      function syncSunLight() {
+        try {
+          const win = mapFrame.contentWindow;
+          const scene = win && (win.scene || win.__THREE_SCENE__);
+          if (!scene || !scene.traverse) return;
 
-    let currentModel = null;
-    let mixer = null;
-    let activeObjectUrl = null;
-    let lastLoadedName = '';
-    let controlWorldDirectly = false;
+          let sunLight = null;
+          const extraLights = [];
 
-    const clock = new THREE.Clock();
-    const loader = new GLTFLoader();
+          scene.traverse((obj) => {
+            if (!obj.isLight) return;
+            if (obj.isDirectionalLight && !sunLight) {
+              sunLight = obj;
+            } else if (obj.isDirectionalLight || obj.isPointLight || obj.isSpotLight) {
+              extraLights.push(obj);
+            }
+          });
 
-    function disposeObject(obj) {
-      obj.traverse((child) => {
-        if (child.isMesh) {
-          if (child.geometry) child.geometry.dispose();
-          const materials = Array.isArray(child.material)
-            ? child.material
-            : [child.material];
-          materials.forEach((mat) => {
-            if (!mat) return;
-            for (const key of Object.keys(mat)) {
-              const val = mat[key];
-              if (val && val.isTexture) {
-                val.dispose();
+          if (sunLight) {
+            sunLight.castShadow = true;
+            sunLight.intensity = Math.max(sunLight.intensity, 3.0);
+            for (const light of extraLights) {
+              light.intensity = 0;
+            }
+          }
+
+          // GLBマテリアルを太陽の直接光・環境光に反応するよう調整
+          scene.traverse((obj) => {
+            if (obj.isMesh && obj.material) {
+              const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+              for (const mat of materials) {
+                if ('envMapIntensity' in mat) {
+                  mat.envMapIntensity = 0.25;
+                }
+                mat.needsUpdate = true;
               }
             }
-            mat.dispose();
           });
+        } catch (e) {
+          // クロスオリジンまたは初期化前はスキップ
         }
+      }
+
+      mapFrame.addEventListener('load', syncSunLight);
+      fileInput.addEventListener('change', () => {
+        setTimeout(syncSunLight, 300);
+        setTimeout(syncSunLight, 1000);
       });
-    }
-
-    function clearCurrentModel() {
-      if (mixer) {
-        mixer.stopAllAction();
-        mixer = null;
-      }
-      if (currentModel) {
-        scene.remove(currentModel);
-        disposeObject(currentModel);
-        currentModel = null;
-      }
-      if (activeObjectUrl) {
-        URL.revokeObjectURL(activeObjectUrl);
-        activeObjectUrl = null;
-      }
-    }
-
-    function placeModelInWorld(object) {
-      const box = new THREE.Box3().setFromObject(object);
-      if (box.isEmpty()) return;
-
-      const size = box.getSize(new THREE.Vector3());
-      const center = box.getCenter(new THREE.Vector3());
-
-      // モデルの底面や中心をワールドターゲット（0, 2.5, 0）付近へ配置
-      object.position.sub(center);
-      object.position.add(new THREE.Vector3(0, 2.5, 0));
-
-      const maxDim = Math.max(size.x, size.y, size.z) || 1;
-      const targetSize = 6.0;
-      const scaleFactor = targetSize / maxDim;
-      object.scale.setScalar(scaleFactor);
-
-      controls.target.set(0, 2.5, 0);
-      controls.update();
-    }
-
-    function postToWorld(payload) {
-      if (!worldFrame.contentWindow) return;
-      worldFrame.contentWindow.postMessage(payload, '*');
-    }
-
-    function loadGlbFromUrl(url, labelName) {
-      clearCurrentModel();
-      lastLoadedName = labelName;
-      statusEl.textContent = `${labelName} を読み込み中...`;
-
-      loader.load(
-        url,
-        (gltf) => {
-          currentModel = gltf.scene;
-          placeModelInWorld(currentModel);
-          scene.add(currentModel);
-
-          if (gltf.animations && gltf.animations.length > 0) {
-            mixer = new THREE.AnimationMixer(currentModel);
-            gltf.animations.forEach((clip) => {
-              mixer.clipAction(clip).play();
-            });
-          }
-
-          postToWorld({
-            type: 'LOAD_GLB',
-            name: labelName,
-            url
-          });
-
-          statusEl.textContent = `${labelName} をワールド空間に配置しました`;
-        },
-        (xhr) => {
-          if (xhr.total > 0) {
-            const percent = Math.round((xhr.loaded / xhr.total) * 100);
-            statusEl.textContent = `${labelName} 読み込み中... ${percent}%`;
-          }
-        },
-        (error) => {
-          console.error('GLB読み込みエラー:', error);
-          statusEl.textContent = `${labelName} の読み込みに失敗しました`;
-        }
-      );
-    }
-
-    fileInput.addEventListener('change', (event) => {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-
-      const objectUrl = URL.createObjectURL(file);
-      loadGlbFromUrl(objectUrl, file.name);
-      activeObjectUrl = objectUrl;
-      fileInput.value = '';
-    });
-
-    toggleInputBtn.addEventListener('click', () => {
-      controlWorldDirectly = !controlWorldDirectly;
-      if (controlWorldDirectly) {
-        canvas.style.pointerEvents = 'none';
-        toggleInputBtn.textContent = '操作対象: ワールドマップ';
-        toggleInputBtn.classList.add('active');
-        statusEl.textContent = 'ワールドマップ側の直接操作モードです';
-      } else {
-        canvas.style.pointerEvents = 'auto';
-        toggleInputBtn.textContent = '操作対象: GLBモデル';
-        toggleInputBtn.classList.remove('active');
-        statusEl.textContent = lastLoadedName
-          ? `${lastLoadedName} を操作できます`
-          : 'GLBモデル操作モードです';
-      }
-    });
-
-    syncWorldBtn.addEventListener('click', () => {
-      postToWorld({
-        type: 'SYNC_GLB',
-        name: lastLoadedName,
-        camera: {
-          position: camera.position.toArray(),
-          target: controls.target.toArray()
-        }
-      });
-      statusEl.textContent = 'ワールド側へモデル・カメラ情報を送信しました';
-    });
-
-    if (DEFAULT_MODEL_URL) {
-      loadGlbFromUrl(DEFAULT_MODEL_URL, DEFAULT_MODEL_URL);
-    } else {
-      statusEl.textContent = '「GLBを選択」から読み込んでください';
-    }
-
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
-    function animate() {
-      requestAnimationFrame(animate);
-      const delta = clock.getDelta();
-      if (mixer) mixer.update(delta);
-      controls.update();
-      renderer.render(scene, camera);
-    }
-    animate();
+      setInterval(syncSunLight, 1500);
+    })();
   </script>
 </body>
 </html>
