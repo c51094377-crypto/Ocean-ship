@@ -165,13 +165,15 @@
       });
     })();
 
-    // 「人カメラ」FPS歩行・首振り視点・全メッシュ当たり判定・重力・水中遊泳＆Shift潜行
-    (function initHumanCameraFPS() {
-      const LASER_HEIGHT = 1.736; // 判定用レーザー長さ Y - 1.736
-      const GRAVITY = 9.81;
-      const WALK_SPEED = 4.2;
-      const SWIM_SPEED = 3.2;
-      const BODY_RADIUS = 0.35;
+    // ▼ ここから追加（「人カメラ」自動切替・FPS視点/WASD歩行・重力＆揺れ船メッシュ当たり判定・水中遊泳＆Shift潜水） ▼
+    (function initHumanCameraFPSController() {
+      const EYE_HEIGHT = 1.736;     // 判定用レーザーの長さ Y-1.736
+      const GRAVITY = 18.0;         // 歩行時の重力加速度
+      const WALK_SPEED = 4.2;       // 歩行速度
+      const SWIM_SPEED = 3.2;       // 水中遊泳速度
+      const DIVE_SPEED = 2.6;       // Shift潜水速度
+      const HEAD_RADIUS = 0.35;     // 水平壁判定の半径
+      const LOOK_SENSITIVITY = 0.0022;
 
       const keys = {};
       let activeHumanCam = null;
@@ -179,26 +181,22 @@
       let pitch = 0;
       let vy = 0;
       let isGrounded = false;
+      let isSwimming = false;
       let isPointerLocked = false;
       let isDraggingLook = false;
-      let prevMouseX = 0;
-      let prevMouseY = 0;
-      let lastTime = performance.now();
+      let lastMouseX = 0;
+      let lastMouseY = 0;
+      let lastStepTime = performance.now();
 
-      function handleKeyDown(e) {
-        keys[e.code] = true;
-      }
-      function handleKeyUp(e) {
-        keys[e.code] = false;
-      }
-      window.addEventListener('keydown', handleKeyDown);
-      window.addEventListener('keyup', handleKeyUp);
+      // 揺れている船上での追従用（直前フレームで乗っていたメッシュとローカル座標）
+      let standingMesh = null;
+      let standingLocalPos = null;
 
       // URLパラメータと一致する海面高さ計算
+      const WIND_RAD = (35 * Math.PI) / 180;
       function getOceanSurfaceY(x, z, t) {
-        const windRad = (35 * Math.PI) / 180;
-        const dirX = Math.cos(windRad);
-        const dirZ = Math.sin(windRad);
+        const dirX = Math.cos(WIND_RAD);
+        const dirZ = Math.sin(WIND_RAD);
         const p1 = (x * dirX + z * dirZ) * 0.18 + t * (1.4 * 1.15);
         const p2 = (x * -dirZ + z * dirX) * 0.31 - t * (1.9 * 1.40);
         const p3 = (x * 0.45 + z * 0.45) + t * 2.3;
@@ -209,273 +207,347 @@
         );
       }
 
-      // 「人カメラ」を検索し、存在すればアクティブカメラへ切り替える
-      function findAndSwitchHumanCamera(win, scene) {
-        if (!scene) return null;
-        let foundCam = null;
-        scene.traverse((obj) => {
-          if (!foundCam && obj.isCamera && obj.name && obj.name.includes('人カメラ')) {
-            foundCam = obj;
-          }
+      // キー入力監視（親画面・iframe内の両方で検知）
+      function bindInputEvents(targetWin) {
+        if (!targetWin || targetWin.__fpsInputBound) return;
+        targetWin.__fpsInputBound = true;
+
+        targetWin.addEventListener('keydown', (e) => {
+          keys[e.code] = true;
+        });
+        targetWin.addEventListener('keyup', (e) => {
+          keys[e.code] = false;
         });
 
-        if (foundCam && activeHumanCam !== foundCam) {
-          activeHumanCam = foundCam;
-          activeHumanCam.rotation.order = 'YXZ';
-          yaw = activeHumanCam.rotation.y || 0;
-          pitch = activeHumanCam.rotation.x || 0;
+        const doc = targetWin.document;
+        if (!doc) return;
 
-          // マップ側のレンダーループが使っているカメラ参照を「人カメラ」へ差し替え
-          if (win.camera && win.camera !== foundCam) {
-            win.camera = foundCam;
-          }
-          if (win.__THREE_CAMERA__ && win.__THREE_CAMERA__ !== foundCam) {
-            win.__THREE_CAMERA__ = foundCam;
-          }
-          if (win.controls) {
-            win.controls.enabled = false;
-          }
-        }
-        return foundCam;
-      }
-
-      // 画面操作（ポインターロック＆ドラッグ）で首を回す視点操作をバインド
-      function bindLookEvents(doc) {
-        if (!doc || doc.__humanCamLookBound) return;
-        doc.__humanCamLookBound = true;
-
-        doc.addEventListener('keydown', handleKeyDown);
-        doc.addEventListener('keyup', handleKeyUp);
-
-        const canvas = doc.querySelector('canvas') || doc.body;
-        canvas.addEventListener('click', () => {
-          if (activeHumanCam && canvas.requestPointerLock) {
-            try {
-              canvas.requestPointerLock();
-            } catch (e) {}
-          }
-        });
-
-        doc.addEventListener('pointerlockchange', () => {
-          isPointerLocked = doc.pointerLockElement === canvas;
-        });
-
+        // 画面クリックまたはドラッグで首を回すように視点操作
         doc.addEventListener('mousedown', (e) => {
           if (!activeHumanCam) return;
-          isDraggingLook = true;
-          prevMouseX = e.clientX;
-          prevMouseY = e.clientY;
+          if (e.target && e.target.tagName === 'CANVAS') {
+            isDraggingLook = true;
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+            if (e.target.requestPointerLock) {
+              try {
+                e.target.requestPointerLock();
+              } catch (err) {}
+            }
+          }
         });
 
         doc.addEventListener('mouseup', () => {
           isDraggingLook = false;
         });
 
+        doc.addEventListener('pointerlockchange', () => {
+          isPointerLocked = Boolean(doc.pointerLockElement);
+        });
+
         doc.addEventListener('mousemove', (e) => {
           if (!activeHumanCam) return;
-          if (!isPointerLocked && !isDraggingLook) return;
-          const dx = isPointerLocked ? (e.movementX || 0) : (e.clientX - prevMouseX);
-          const dy = isPointerLocked ? (e.movementY || 0) : (e.clientY - prevMouseY);
-          prevMouseX = e.clientX;
-          prevMouseY = e.clientY;
-
-          const sensitivity = 0.0024;
-          yaw -= dx * sensitivity;
-          pitch -= dy * sensitivity;
+          if (isPointerLocked) {
+            yaw -= e.movementX * LOOK_SENSITIVITY;
+            pitch -= e.movementY * LOOK_SENSITIVITY;
+          } else if (isDraggingLook) {
+            const dx = e.clientX - lastMouseX;
+            const dy = e.clientY - lastMouseY;
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+            yaw -= dx * LOOK_SENSITIVITY * 1.4;
+            pitch -= dy * LOOK_SENSITIVITY * 1.4;
+          } else {
+            return;
+          }
           const maxPitch = Math.PI * 0.48;
-          if (pitch > maxPitch) pitch = maxPitch;
-          if (pitch < -maxPitch) pitch = -maxPitch;
+          pitch = Math.max(-maxPitch, Math.min(maxPitch, pitch));
         });
       }
 
-      // 全メッシュ収集（ワールド・GLBの全メッシュ）
-      function collectCollidableMeshes(scene) {
-        const meshes = [];
+      bindInputEvents(window);
+
+      // 「人カメラ」を検索して取得
+      function findHumanCamera(scene) {
+        if (!scene) return null;
+        let found = null;
         scene.traverse((obj) => {
-          if (obj.isMesh && obj.visible && obj.geometry) {
-            meshes.push(obj);
+          if (!found && obj.isCamera && obj.name && obj.name.includes('人カメラ')) {
+            found = obj;
+          }
+        });
+        return found;
+      }
+
+      // 判定対象となる全メッシュを収集（ワールド行列を強制更新して揺れに完全追従）
+      function collectAllCollidableMeshes(scene, cam) {
+        const meshes = [];
+        scene.updateMatrixWorld(true);
+        scene.traverse((obj) => {
+          if (
+            obj.isMesh &&
+            obj.visible &&
+            obj.geometry &&
+            !obj.userData.isOceanWaterSurface &&
+            obj !== cam
+          ) {
+            // 遠景スカイドームや超巨大海面プレーンを除外（境界半径が極端に大きいもの）
+            if (!obj.geometry.boundingSphere) {
+              obj.geometry.computeBoundingSphere();
+            }
+            const r = obj.geometry.boundingSphere ? obj.geometry.boundingSphere.radius : 0;
+            if (r > 0 && r < 2000) {
+              meshes.push(obj);
+            }
           }
         });
         return meshes;
       }
 
-      function updateHumanFPS(now) {
-        requestAnimationFrame(updateHumanFPS);
-        const dt = Math.min((now - lastTime) / 1000, 0.05);
-        lastTime = now;
+      // マップ側のアクティブカメラを「人カメラ」へ差し替え
+      function activateHumanCamera(win, scene, cam) {
+        if (activeHumanCam === cam) return;
+        activeHumanCam = cam;
+
+        // 親の階層から切り離しワールド座標系で自由移動できるようにする
+        scene.updateMatrixWorld(true);
+        const worldPos = cam.getWorldPosition(new win.THREE.Vector3());
+        const worldQuat = cam.getWorldQuaternion(new win.THREE.Quaternion());
+        const euler = new win.THREE.Euler().setFromQuaternion(worldQuat, 'YXZ');
+
+        if (cam.parent && cam.parent !== scene) {
+          scene.add(cam);
+        }
+        cam.position.copy(worldPos);
+        yaw = euler.y;
+        pitch = euler.x;
+        vy = 0;
+        standingMesh = null;
+        standingLocalPos = null;
+
+        // マップエンジン側のカメラ参照を上書き＆OrbitControls等があれば無効化
+        if (win.camera) win.camera = cam;
+        if (win.__THREE_CAMERA__) win.__THREE_CAMERA__ = cam;
+        if (win.controls) win.controls.enabled = false;
+        if (win.orbitControls) win.orbitControls.enabled = false;
+
+        // renderer.render をフックして必ず「人カメラ」で描画させる
+        if (win.renderer && !win.renderer.__humanCamHooked) {
+          const origRender = win.renderer.render.bind(win.renderer);
+          win.renderer.render = function (sc, c, ...rest) {
+            const targetCam = activeHumanCam || c;
+            if (targetCam && targetCam.isPerspectiveCamera && this.domElement) {
+              const w = this.domElement.clientWidth || window.innerWidth;
+              const h = this.domElement.clientHeight || window.innerHeight;
+              if (w > 0 && h > 0 && Math.abs(targetCam.aspect - w / h) > 0.001) {
+                targetCam.aspect = w / h;
+                targetCam.updateProjectionMatrix();
+              }
+            }
+            return origRender(sc, targetCam, ...rest);
+          };
+          win.renderer.__humanCamHooked = true;
+        }
+      }
+
+      function updateFPSPhysics(now) {
+        requestAnimationFrame(updateFPSPhysics);
+        const dt = Math.min((now - lastStepTime) / 1000, 0.05);
+        lastStepTime = now;
         const t = now / 1000;
 
         try {
           const win = mapFrame.contentWindow;
-          const doc = mapFrame.contentDocument || (win && win.document);
-          const scene = win && (win.scene || win.__THREE_SCENE__);
-          const THREE = win && win.THREE;
-          if (!doc || !scene) return;
+          if (!win || !win.THREE) return;
+          bindInputEvents(win);
 
-          bindLookEvents(doc);
-          const cam = findAndSwitchHumanCamera(win, scene);
-          if (!cam) return;
+          const scene = win.scene || win.__THREE_SCENE__;
+          if (!scene) return;
 
-          // 首の回転を適用
-          cam.rotation.order = 'YXZ';
-          cam.rotation.y = yaw;
-          cam.rotation.x = pitch;
-          cam.rotation.z = 0;
-
-          // 前後左右ベクトル（水平方向）
-          const forwardX = -Math.sin(yaw);
-          const forwardZ = -Math.cos(yaw);
-          const rightX = Math.cos(yaw);
-          const rightZ = -Math.sin(yaw);
-
-          let moveX = 0;
-          let moveZ = 0;
-          if (keys['KeyW'] || keys['ArrowUp']) {
-            moveX += forwardX;
-            moveZ += forwardZ;
+          // 「人カメラ」がロードされたら自動で切り替え
+          const humanCam = findHumanCamera(scene);
+          if (!humanCam) {
+            activeHumanCam = null;
+            return;
           }
-          if (keys['KeyS'] || keys['ArrowDown']) {
-            moveX -= forwardX;
-            moveZ -= forwardZ;
-          }
-          if (keys['KeyD'] || keys['ArrowRight']) {
-            moveX += rightX;
-            moveZ += rightZ;
-          }
-          if (keys['KeyA'] || keys['ArrowLeft']) {
-            moveX -= rightX;
-            moveZ -= rightZ;
+          activateHumanCamera(win, scene, humanCam);
+
+          const THREE = win.THREE;
+          const meshes = collectAllCollidableMeshes(scene, humanCam);
+
+          // 1. 揺れる船の移動量にカメラを同期（すり抜け防止）
+          if (isGrounded && standingMesh && standingLocalPos) {
+            standingMesh.updateMatrixWorld(true);
+            const newWorldPos = standingLocalPos.clone().applyMatrix4(standingMesh.matrixWorld);
+            humanCam.position.copy(newWorldPos);
           }
 
-          const moveLen = Math.hypot(moveX, moveZ);
-          if (moveLen > 0) {
-            moveX /= moveLen;
-            moveZ /= moveLen;
-          }
+          // 2. 首を回す視点回転（YXZオイラー角）
+          humanCam.rotation.order = 'YXZ';
+          humanCam.rotation.y = yaw;
+          humanCam.rotation.x = pitch;
+          humanCam.rotation.z = 0;
 
-          // 海面判定（URLのワールド海面より下なら遊泳モード）
-          const waterY = getOceanSurfaceY(cam.position.x, cam.position.z, t);
-          const footY = cam.position.y - LASER_HEIGHT;
-          const isInWater = cam.position.y < waterY + 0.35 || footY < waterY - 0.4;
+          // 3. 海面判定（URLのワールド海面に落ちたら泳げるようにする）
+          const waterY = getOceanSurfaceY(humanCam.position.x, humanCam.position.z, t);
+          const eyeDepth = waterY - humanCam.position.y;
+          const footDepth = waterY - (humanCam.position.y - EYE_HEIGHT * 0.75);
+          isSwimming = footDepth > 0;
 
-          const speed = isInWater ? SWIM_SPEED : WALK_SPEED;
-          let stepX = moveX * speed * dt;
-          let stepZ = moveZ * speed * dt;
+          // 4. WASD移動ベクトル算出
+          const forward = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+          const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+          const moveDir = new THREE.Vector3(0, 0, 0);
 
-          const meshes = collectCollidableMeshes(scene);
+          if (keys['KeyW'] || keys['ArrowUp']) moveDir.add(forward);
+          if (keys['KeyS'] || keys['ArrowDown']) moveDir.sub(forward);
+          if (keys['KeyD'] || keys['ArrowRight']) moveDir.add(right);
+          if (keys['KeyA'] || keys['ArrowLeft']) moveDir.sub(right);
+          if (moveDir.lengthSq() > 0) moveDir.normalize();
 
-          if (THREE && THREE.Raycaster && THREE.Vector3) {
-            const raycaster = new THREE.Raycaster();
+          const currentSpeed = isSwimming ? SWIM_SPEED : WALK_SPEED;
+          const desiredStep = moveDir.clone().multiplyScalar(currentSpeed * dt);
 
-            // 1. 水平方向（全メッシュとの壁当たり判定：足元・腰・目線の3高さで判定）
-            if (moveLen > 0) {
-              const dirVec = new THREE.Vector3(moveX, 0, moveZ).normalize();
-              const checkHeights = [0.25, 0.9, LASER_HEIGHT - 0.1];
-              let blocked = false;
-              for (const h of checkHeights) {
-                const origin = new THREE.Vector3(
-                  cam.position.x,
-                  cam.position.y - LASER_HEIGHT + h,
-                  cam.position.z
-                );
-                raycaster.set(origin, dirVec);
-                raycaster.far = BODY_RADIUS + Math.hypot(stepX, stepZ);
-                const hits = raycaster.intersectObjects(meshes, false);
-                if (hits.length > 0) {
-                  blocked = true;
-                  break;
+          // 5. 水平方向の全メッシュ当たり判定（壁すり抜け防止：足元・腰・目の3高さでレイ判定）
+          const raycaster = new THREE.Raycaster();
+          raycaster.firstHitOnly = false;
+          if (desiredStep.lengthSq() > 1e-8) {
+            const stepDir = desiredStep.clone().normalize();
+            const stepDist = desiredStep.length();
+            const checkHeights = [0, -EYE_HEIGHT * 0.45, -EYE_HEIGHT * 0.85];
+            let blocked = false;
+
+            for (const hOffset of checkHeights) {
+              const origin = humanCam.position.clone().add(new THREE.Vector3(0, hOffset, 0));
+              raycaster.set(origin, stepDir);
+              raycaster.far = stepDist + HEAD_RADIUS;
+              const hits = raycaster.intersectObjects(meshes, false);
+              if (hits.length > 0 && hits[0].distance < stepDist + HEAD_RADIUS) {
+                // 壁に沿ってスライドさせる
+                if (hits[0].face) {
+                  const normal = hits[0].face.normal.clone().transformDirection(hits[0].object.matrixWorld).setY(0).normalize();
+                  const slide = desiredStep.clone().sub(normal.multiplyScalar(desiredStep.dot(normal)));
+                  humanCam.position.add(slide);
                 }
-              }
-              if (blocked) {
-                stepX = 0;
-                stepZ = 0;
+                blocked = true;
+                break;
               }
             }
+            if (!blocked) {
+              humanCam.position.add(desiredStep);
+            }
+          }
 
-            cam.position.x += stepX;
-            cam.position.z += stepZ;
+          // 6. 重力 / 遊泳 / Shift潜水の垂直制御とY-1.736判定用レーザー
+          const downDir = new THREE.Vector3(0, -1, 0);
+          const upDir = new THREE.Vector3(0, 1, 0);
 
-            // 2. 垂直方向（重力・遊泳・Shift潜行・レーザーY-1.736床判定）
-            if (isInWater) {
-              // 水中遊泳＆Shift潜行
-              if (keys['ShiftLeft'] || keys['ShiftRight']) {
-                // Shiftで潜る
-                vy = -2.4;
-              } else if (keys['Space']) {
-                // スペースで浮上・立ち泳ぎ
-                vy = 2.4;
-              } else {
-                // 水面付近では緩やかな浮力で浮かぶ
-                const targetEyeY = waterY + 0.15;
-                const diff = targetEyeY - cam.position.y;
-                vy = vy * 0.85 + diff * 4.5 * dt;
-              }
-            } else {
-              // 陸上重力
-              if (isGrounded && keys['Space']) {
-                vy = 4.6;
-                isGrounded = false;
-              } else {
-                vy -= GRAVITY * dt;
-              }
+          if (isSwimming) {
+            // 水中：重力は浮力で相殺、Shiftキーで潜水、Spaceで浮上
+            standingMesh = null;
+            standingLocalPos = null;
+            isGrounded = false;
+            vy *= 0.85;
+
+            if (keys['ShiftLeft'] || keys['ShiftRight']) {
+              vy = -DIVE_SPEED;
+            } else if (keys['Space']) {
+              vy = DIVE_SPEED;
+            } else if (eyeDepth < -0.15) {
+              // 水面付近で浮かぶ
+              vy += (waterY - 0.1 - humanCam.position.y) * 4.0 * dt;
             }
 
-            const nextY = cam.position.y + vy * dt;
-
-            // 頭上天井判定
-            if (vy > 0) {
-              const upOrigin = new THREE.Vector3(cam.position.x, cam.position.y, cam.position.z);
-              raycaster.set(upOrigin, new THREE.Vector3(0, 1, 0));
-              raycaster.far = Math.abs(vy * dt) + 0.15;
-              const upHits = raycaster.intersectObjects(meshes, false);
-              if (upHits.length > 0) {
-                vy = 0;
-              }
+            // 泳いでいる時もW/Sで視線の上下方向に潜ったり浮かんだりできる
+            if ((keys['KeyW'] || keys['ArrowUp']) && Math.abs(pitch) > 0.15) {
+              vy += Math.sin(pitch) * SWIM_SPEED * 1.5 * dt;
             }
 
-            // 足元レーザー判定（長さ Y - 1.736）
-            const downOrigin = new THREE.Vector3(cam.position.x, cam.position.y, cam.position.z);
-            raycaster.set(downOrigin, new THREE.Vector3(0, -1, 0));
-            raycaster.far = LASER_HEIGHT + Math.max(0, -vy * dt) + 0.05;
-            const downHits = raycaster.intersectObjects(meshes, false);
+            humanCam.position.y += vy * dt;
 
-            if (downHits.length > 0 && vy <= 0) {
-              const groundY = downHits[0].point.y;
-              if (nextY - LASER_HEIGHT <= groundY) {
-                cam.position.y = groundY + LASER_HEIGHT;
-                vy = 0;
+            // 水底や船底のメッシュにめり込まないよう判定レーザー（Y-1.736）で床チェック
+            const rayOrigin = humanCam.position.clone().add(new THREE.Vector3(0, 0.4, 0));
+            raycaster.set(rayOrigin, downDir);
+            raycaster.far = 0.4 + EYE_HEIGHT;
+            const floorHits = raycaster.intersectObjects(meshes, false);
+            if (floorHits.length > 0) {
+              const groundY = floorHits[0].point.y + EYE_HEIGHT;
+              if (humanCam.position.y < groundY) {
+                humanCam.position.y = groundY;
+                vy = Math.max(0, vy);
                 isGrounded = true;
-              } else {
-                cam.position.y = nextY;
-                isGrounded = false;
+                standingMesh = floorHits[0].object;
+                standingMesh.updateMatrixWorld(true);
+                standingLocalPos = humanCam.position.clone().applyMatrix4(standingMesh.matrixWorld.clone().invert());
               }
-            } else {
-              cam.position.y = nextY;
-              isGrounded = false;
             }
           } else {
-            // THREEオブジェクト直接参照不可時のフォールバック移動・重力・遊泳
-            cam.position.x += stepX;
-            cam.position.z += stepZ;
-            if (isInWater) {
-              if (keys['ShiftLeft'] || keys['ShiftRight']) {
-                vy = -2.4;
-              } else if (keys['Space']) {
-                vy = 2.4;
+            // 陸上・船上：重力を適用し、揺れる船の床を確実に捉える長いスイープレーザーで接地判定
+            vy -= GRAVITY * dt;
+            const fallStep = vy * dt;
+
+            // 船の上下動に負けないよう上方余裕(+0.8m)から足元レーザー(Y-1.736)＋落下分まで一気にレイ照射
+            const upperMargin = 0.8;
+            const rayOrigin = humanCam.position.clone().add(new THREE.Vector3(0, upperMargin, 0));
+            const maxRayDist = upperMargin + EYE_HEIGHT + Math.max(0, -fallStep) + 0.35;
+
+            raycaster.set(rayOrigin, downDir);
+            raycaster.far = maxRayDist;
+            const floorHits = raycaster.intersectObjects(meshes, false);
+
+            if (floorHits.length > 0 && vy <= 0) {
+              const targetEyeY = floorHits[0].point.y + EYE_HEIGHT;
+              const nextY = humanCam.position.y + fallStep;
+
+              // 床の高さ以下になる、または揺れる床が足元すぐ下にある場合は確実にスナップ吸着
+              if (nextY <= targetEyeY + 0.25) {
+                humanCam.position.y = targetEyeY;
+                vy = 0;
+                isGrounded = true;
+                standingMesh = floorHits[0].object;
+                standingMesh.updateMatrixWorld(true);
+                standingLocalPos = humanCam.position.clone().applyMatrix4(standingMesh.matrixWorld.clone().invert());
               } else {
-                vy = (waterY + 0.15 - cam.position.y) * 2.5;
+                humanCam.position.y = nextY;
+                isGrounded = false;
+                standingMesh = null;
+                standingLocalPos = null;
               }
             } else {
-              vy -= GRAVITY * dt;
+              humanCam.position.y += fallStep;
+              isGrounded = false;
+              standingMesh = null;
+              standingLocalPos = null;
             }
-            cam.position.y += vy * dt;
+
+            // ジャンプ（Space）
+            if (isGrounded && keys['Space']) {
+              vy = 6.5;
+              isGrounded = false;
+              standingMesh = null;
+              standingLocalPos = null;
+            }
+          }
+
+          // 天井めり込み防止
+          raycaster.set(humanCam.position, upDir);
+          raycaster.far = 0.3;
+          const ceilHits = raycaster.intersectObjects(meshes, false);
+          if (ceilHits.length > 0 && vy > 0) {
+            vy = 0;
+          }
+
+          // 毎フレーム終了時に現在乗っているメッシュのローカル座標を再記録（次の揺れフレーム用）
+          if (isGrounded && standingMesh) {
+            standingMesh.updateMatrixWorld(true);
+            standingLocalPos = humanCam.position.clone().applyMatrix4(standingMesh.matrixWorld.clone().invert());
           }
         } catch (e) {
-          // 初期化待機中はスキップ
+          // ロード待機中はスキップ
         }
       }
 
-      requestAnimationFrame(updateHumanFPS);
+      requestAnimationFrame(updateFPSPhysics);
     })();
   </script>
 </body>
