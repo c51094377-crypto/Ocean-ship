@@ -455,8 +455,8 @@
     function applySteeringWheelRotation(dt) {
       if (!isSteeringControlActive || !steeringWheelGroup) return;
       let wheelDelta = 0;
-      if (keys.has('KeyA')) wheelDelta -= STEERING_WHEEL_SPEED * dt;
-      if (keys.has('KeyD')) wheelDelta += STEERING_WHEEL_SPEED * dt;
+      if (keys.has('KeyA')) wheelDelta += STEERING_WHEEL_SPEED * dt;
+      if (keys.has('KeyD')) wheelDelta -= STEERING_WHEEL_SPEED * dt;
       if (wheelDelta !== 0) {
         steeringWheelGroup.rotation.y += wheelDelta;
         if (currentModel) {
