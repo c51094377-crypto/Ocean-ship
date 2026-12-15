@@ -2,368 +2,430 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ocean World Map + GLB Viewer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>GLB Camera Walker</title>
   <style>
-- {
+    * {
       box-sizing: border-box;
-    }
-    html, body {
       margin: 0;
       padding: 0;
+    }
+    html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: #000;
-      font-family: sans-serif;
+      background: #111;
+      color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
     }
-    /* 指定パラメータ付きOcean World Mapを全画面展開 */
-    #mapFrame {
+    #canvas-container {
       position: fixed;
-      top: 0;
-      left: 0;
-      width: 100vw;
-      height: 100vh;
-      border: none;
-      z-index: 1;
+      inset: 0;
+      width: 100%;
+      height: 100%;
     }
-    /* GLB読み込み用コントロールUI */
-    #ui {
+    #hud {
       position: fixed;
-      top: 16px;
-      left: 16px;
+      top: 12px;
+      left: 12px;
       z-index: 10;
-      background: rgba(10, 15, 25, 0.78);
-      backdrop-filter: blur(6px);
-      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: calc(100vw - 24px);
+      pointer-events: none;
+    }
+    .panel {
+      pointer-events: auto;
+      background: rgba(15, 18, 24, 0.78);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
       border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      color: #fff;
-      font-size: 13px;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+      padding: 10px 12px;
     }
-    #ui strong {
-      display: block;
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
       margin-bottom: 6px;
-      font-size: 14px;
     }
-    input[type="file"] {
+    label.file-btn {
+      display: inline-block;
+      background: #2563eb;
       color: #fff;
-      margin-top: 4px;
-      display: block;
+      padding: 7px 12px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
       cursor: pointer;
     }
+    label.file-btn:active {
+      background: #1d4ed8;
+    }
+    #glb-input {
+      display: none;
+    }
+    #status {
+      font-size: 12px;
+      line-height: 1.45;
+      color: #e5e7eb;
+    }
     .hint {
-      margin-top: 6px;
       font-size: 11px;
-      color: #b0c4de;
+      color: #9ca3af;
+      margin-top: 4px;
     }
   </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
-  <div id="ui">
-    <strong>GLBモデル配置</strong>
-    <div>GLBを選択、または画面へドロップ</div>
-    <input type="file" id="fileInput" accept=".glb,.gltf" />
-    <div class="hint">※左ドラッグ回転 / 右ドラッグ移動 / ホイールズーム</div>
-    <div class="hint">※Cキー：GLB内「camera」へ視点切替（ドラッグで首振り）</div>
+  <div id="canvas-container"></div>
+
+  <div id="hud">
+    <div class="panel">
+      <div class="row">
+        <label class="file-btn" for="glb-input">GLBファイルを選択</label>
+        <input id="glb-input" type="file" accept=".glb,model/gltf-binary" />
+      </div>
+      <div id="status">GLBファイルを選択してください。</div>
+      <div class="hint">移動: WASD / 矢印キー ｜ 視点: 画面を指でドラッグ ｜ 地面判定レーザー長: 1.475</div>
+    </div>
   </div>
 
-  <iframe
-    id="mapFrame"
-    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-    allow="autoplay; fullscreen"
-  ></iframe>
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-  <script>
-    const mapFrame = document.getElementById('mapFrame');
-    const fileInput = document.getElementById('fileInput');
+    const LASER_LENGTH = 1.475;
+    const GRAVITY = -24.0;
+    const MOVE_SPEED = 4.5;
+    const LOOK_SENSITIVITY = 0.0045;
+    const WALL_RADIUS = 0.35;
 
-    // 選択されたGLBファイルをマップ側のdropイベントとして転送して空間配置させる
-    function sendFileToMap(file) {
-      if (!file) return;
-      try {
-        const win = mapFrame.contentWindow;
-        const doc = mapFrame.contentDocument || win.document;
-        const dataTransfer = new DataTransfer();
-        dataTransfer.items.add(file);
+    const container = document.getElementById('canvas-container');
+    const fileInput = document.getElementById('glb-input');
+    const statusEl = document.getElementById('status');
 
-        const dropEvent = new DragEvent('drop', {
-          bubbles: true,
-          cancelable: true,
-          dataTransfer: dataTransfer
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x20242c);
+
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.6);
+    dirLight.position.set(10, 20, 10);
+    scene.add(dirLight);
+
+    const fallbackCamera = new THREE.PerspectiveCamera(
+      70,
+      window.innerWidth / window.innerHeight,
+      0.05,
+      1000
+    );
+    fallbackCamera.name = 'fallback_camera';
+    fallbackCamera.position.set(0, LASER_LENGTH, 3);
+
+    let activeCamera = fallbackCamera;
+    let currentModel = null;
+    let collisionMeshes = [];
+
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    let yaw = 0;
+    let pitch = 0;
+    let verticalVelocity = 0;
+
+    const keys = new Set();
+    let isDragging = false;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+
+    const downRaycaster = new THREE.Raycaster();
+    downRaycaster.near = 0;
+    downRaycaster.far = LASER_LENGTH;
+
+    const wallRaycaster = new THREE.Raycaster();
+    wallRaycaster.near = 0.01;
+    wallRaycaster.far = WALL_RADIUS + 0.15;
+
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const forwardVec = new THREE.Vector3();
+    const rightVec = new THREE.Vector3();
+    const moveDir = new THREE.Vector3();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+
+    function syncAnglesFromCamera(cam) {
+      euler.setFromQuaternion(cam.quaternion, 'YXZ');
+      yaw = euler.y;
+      pitch = THREE.MathUtils.clamp(euler.x, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
+      applyCameraRotation();
+    }
+
+    function applyCameraRotation() {
+      euler.set(pitch, yaw, 0, 'YXZ');
+      activeCamera.quaternion.setFromEuler(euler);
+    }
+
+    function collectMeshes(root) {
+      const meshes = [];
+      root.updateWorldMatrix(true, true);
+      root.traverse((obj) => {
+        if (obj.isMesh && obj.geometry) {
+          meshes.push(obj);
+        }
+      });
+      return meshes;
+    }
+
+    // gltf.cameras と gltf.scene の両方を走査して名前 "camera" のカメラを検索
+    function findTargetCamera(gltf, targetName = 'camera') {
+      const allCameras = [];
+      const seen = new Set();
+
+      if (Array.isArray(gltf.cameras)) {
+        for (const cam of gltf.cameras) {
+          if (cam && !seen.has(cam)) {
+            seen.add(cam);
+            allCameras.push(cam);
+          }
+        }
+      }
+
+      if (gltf.scene) {
+        gltf.scene.traverse((obj) => {
+          if ((obj.isCamera || obj.type === 'PerspectiveCamera') && !seen.has(obj)) {
+            seen.add(obj);
+            allCameras.push(obj);
+          }
         });
+      }
 
-        const target = doc.querySelector('canvas') || doc.body;
-        target.dispatchEvent(dropEvent);
-      } catch (e) {
-        // 異なるドメイン(クロスオリジン)で運用している場合のフォールバック案内
-        alert('別ドメインから開いているためファイル選択ボタンからは直接転送できません。GLBファイルを直接マップ画面へドラッグ＆ドロップしてください。');
+      const exactMatch = allCameras.find((cam) => cam.name === targetName);
+      if (exactMatch) {
+        return { camera: exactMatch, foundNames: allCameras.map((c) => c.name || '(無名)') };
+      }
+
+      const caseInsensitiveMatch = allCameras.find(
+        (cam) => (cam.name || '').toLowerCase() === targetName.toLowerCase()
+      );
+      return {
+        camera: caseInsensitiveMatch || null,
+        foundNames: allCameras.map((c) => c.name || '(無名)')
+      };
+    }
+
+    function updateAspect(cam) {
+      if (cam && 'aspect' in cam) {
+        cam.aspect = window.innerWidth / window.innerHeight;
+        cam.updateProjectionMatrix();
+      }
+    }
+
+    const loader = new GLTFLoader();
+
+    async function loadGlbFile(file) {
+      if (!file) return;
+      statusEl.textContent = `読み込み中: ${file.name}`;
+
+      const objectUrl = URL.createObjectURL(file);
+      try {
+        const gltf = await loader.loadAsync(objectUrl);
+
+        if (currentModel) {
+          scene.remove(currentModel);
+          currentModel = null;
+        }
+
+        currentModel = gltf.scene;
+        scene.add(currentModel);
+        currentModel.updateMatrixWorld(true);
+
+        collisionMeshes = collectMeshes(currentModel);
+
+        const { camera: targetCam, foundNames } = findTargetCamera(gltf, 'camera');
+        const namesText = foundNames.length > 0 ? foundNames.join(', ') : 'なし';
+
+        if (targetCam) {
+          targetCam.updateWorldMatrix(true, false);
+          const worldPos = new THREE.Vector3();
+          const worldQuat = new THREE.Quaternion();
+          targetCam.getWorldPosition(worldPos);
+          targetCam.getWorldQuaternion(worldQuat);
+
+          if (targetCam.parent) {
+            targetCam.parent.remove(targetCam);
+          }
+          scene.add(targetCam);
+          targetCam.position.copy(worldPos);
+          targetCam.quaternion.copy(worldQuat);
+
+          activeCamera = targetCam;
+          statusEl.textContent =
+            `読込完了: ${file.name}\n` +
+            `切替先: "${activeCamera.name}" (${activeCamera.type}) ｜ 検出カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
+        } else {
+          fallbackCamera.position.set(0, LASER_LENGTH, 3);
+          fallbackCamera.lookAt(0, LASER_LENGTH, 0);
+          activeCamera = fallbackCamera;
+          statusEl.textContent =
+            `読込完了: ${file.name}\n` +
+            `"camera" が見つからなかったため代替カメラを使用 ｜ 検出カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
+        }
+
+        updateAspect(activeCamera);
+        syncAnglesFromCamera(activeCamera);
+        verticalVelocity = 0;
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = `読み込みエラー: ${file.name} (${err?.message || err})`;
+      } finally {
+        URL.revokeObjectURL(objectUrl);
       }
     }
 
     fileInput.addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      sendFileToMap(file);
+      const file = e.target.files?.[0];
+      if (file) {
+        loadGlbFile(file);
+        e.target.value = '';
+      }
     });
 
-    // マップ側の追加ライトを削除し、URLの太陽（DirectionalLight）と環境マップ（PMREM/IBL）をメインにして黒潰れを防ぐ
-    (function syncSunLightAndPreventBlackout() {
-      function applySceneLighting() {
-        try {
-          const win = mapFrame.contentWindow;
-          const scene = win && (win.scene || win.__THREE_SCENE__);
-          if (!scene) return false;
+    window.addEventListener('keydown', (e) => {
+      keys.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => {
+      keys.delete(e.code);
+    });
+    window.addEventListener('blur', () => {
+      keys.clear();
+      isDragging = false;
+    });
 
-          let sunLight = null;
-          const extraLights = [];
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+      renderer.domElement.setPointerCapture(e.pointerId);
+    });
 
-          scene.traverse((obj) => {
-            if (obj.isLight) {
-              if (!sunLight && obj.isDirectionalLight) {
-                sunLight = obj;
-              } else {
-                extraLights.push(obj);
-              }
-            }
-          });
+    renderer.domElement.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - lastPointerX;
+      const dy = e.clientY - lastPointerY;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
 
-          // URLの太陽以外の不要なライトを削除
-          for (const light of extraLights) {
-            if (light.parent) {
-              light.parent.remove(light);
-            }
-          }
+      yaw -= dx * LOOK_SENSITIVITY;
+      pitch -= dy * LOOK_SENSITIVITY;
+      pitch = THREE.MathUtils.clamp(pitch, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
+      applyCameraRotation();
+    });
 
-          // 太陽ライトをメインに設定し、環境光・環境マップで真っ黒になるのを防止
-          if (sunLight) {
-            sunLight.intensity = Math.max(sunLight.intensity || 1.0, 2.2);
-          }
+    function endDrag(e) {
+      if (!isDragging) return;
+      isDragging = false;
+      if (e && renderer.domElement.hasPointerCapture(e.pointerId)) {
+        renderer.domElement.releasePointerCapture(e.pointerId);
+      }
+    }
 
-          scene.traverse((obj) => {
-            if (obj.isMesh && obj.material) {
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              for (const mat of mats) {
-                if (scene.environment && !mat.envMap) {
-                  mat.envMap = scene.environment;
-                }
-                if (mat.envMap) {
-                  mat.envMapIntensity = Math.max(mat.envMapIntensity || 1.0, 1.0);
-                }
-                mat.needsUpdate = true;
-              }
-            }
-          });
+    renderer.domElement.addEventListener('pointerup', endDrag);
+    renderer.domElement.addEventListener('pointercancel', endDrag);
 
-          return true;
-        } catch (e) {
-          return false;
+    function canMoveHorizontal(stepVec) {
+      const len = stepVec.length();
+      if (len < 1e-6 || collisionMeshes.length === 0) return true;
+
+      const dir = stepVec.clone().normalize();
+      wallRaycaster.set(activeCamera.position, dir);
+      wallRaycaster.far = len + WALL_RADIUS;
+
+      const hits = wallRaycaster.intersectObjects(collisionMeshes, true);
+      return hits.length === 0;
+    }
+
+    function updatePhysicsAndMovement(dt) {
+      activeCamera.getWorldDirection(forwardVec);
+      forwardVec.y = 0;
+      if (forwardVec.lengthSq() > 1e-8) {
+        forwardVec.normalize();
+      } else {
+        forwardVec.set(0, 0, -1);
+      }
+      rightVec.crossVectors(forwardVec, worldUp).normalize();
+
+      moveDir.set(0, 0, 0);
+      if (keys.has('KeyW') || keys.has('ArrowUp')) moveDir.add(forwardVec);
+      if (keys.has('KeyS') || keys.has('ArrowDown')) moveDir.sub(forwardVec);
+      if (keys.has('KeyD') || keys.has('ArrowRight')) moveDir.add(rightVec);
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) moveDir.sub(rightVec);
+
+      if (moveDir.lengthSq() > 0) {
+        moveDir.normalize().multiplyScalar(MOVE_SPEED * dt);
+
+        const stepX = new THREE.Vector3(moveDir.x, 0, 0);
+        if (canMoveHorizontal(stepX)) {
+          activeCamera.position.x += stepX.x;
+        }
+
+        const stepZ = new THREE.Vector3(0, 0, moveDir.z);
+        if (canMoveHorizontal(stepZ)) {
+          activeCamera.position.z += stepZ.z;
         }
       }
 
-      mapFrame.addEventListener('load', () => {
-        setInterval(applySceneLighting, 500);
-      });
-    })();
-  </script>
+      verticalVelocity += GRAVITY * dt;
+      activeCamera.position.y += verticalVelocity * dt;
 
-  <!-- ▼ ここから追加（GLB内「camera」PerspectiveCameraへCキー切替＆首振り視点操作） ▼ -->
-  <script>
-    (function initGlbCameraSwitchAndLookAround() {
-      const frame = document.getElementById('mapFrame');
-      let useGlbCamera = false;
-      let glbCam = null;
-      let originalCamera = null;
-      let baseQuat = null;
-      let yaw = 0;
-      let pitch = 0;
-      let isDragging = false;
-      let lastX = 0;
-      let lastY = 0;
+      if (collisionMeshes.length > 0) {
+        downRaycaster.set(activeCamera.position, downDir);
+        downRaycaster.far = LASER_LENGTH;
 
-      function findGlbCamera(scene) {
-        if (!scene) return null;
-        let found = null;
-        scene.traverse((obj) => {
-          if (found) return;
-          if (
-            (obj.isPerspectiveCamera || obj.type === 'PerspectiveCamera') &&
-            obj.name === 'camera'
-          ) {
-            found = obj;
-          }
-        });
-        return found;
-      }
-
-      function setWorldPlacementMode(active) {
-        try {
-          const win = frame.contentWindow;
-          const doc = frame.contentDocument || (win && win.document);
-          if (!doc) return;
-          const elements = Array.from(doc.querySelectorAll('button, input[type="checkbox"], label, div, span'));
-          for (const el of elements) {
-            const text = (el.textContent || '').trim();
-            if (text.includes('ワールド配置') || text.includes('自動ドローン飛行')) {
-              if (el.tagName === 'INPUT' && el.type === 'checkbox') {
-                if (active && el.checked) {
-                  el.checked = false;
-                  el.dispatchEvent(new Event('change', { bubbles: true }));
-                  el.click();
-                }
-              } else if (active && el.tagName === 'BUTTON' && el.getAttribute('aria-pressed') === 'true') {
-                el.click();
-              }
-            }
-          }
-        } catch (e) {
-          // スキップ
+        const hits = downRaycaster.intersectObjects(collisionMeshes, true);
+        if (hits.length > 0 && verticalVelocity <= 0) {
+          const groundY = hits[0].point.y;
+          activeCamera.position.y = groundY + LASER_LENGTH;
+          verticalVelocity = 0;
         }
       }
+    }
 
-      function applyCameraReference(targetCam) {
-        try {
-          const win = frame.contentWindow;
-          if (!win || !targetCam) return;
-          if ('camera' in win) {
-            win.camera = targetCam;
-          }
-          if ('__THREE_CAMERA__' in win) {
-            win.__THREE_CAMERA__ = targetCam;
-          }
-          const controls = win.controls || win.orbitControls || win.__THREE_CONTROLS__;
-          if (controls) {
-            controls.object = targetCam;
-            controls.enabled = !useGlbCamera;
-            if (typeof controls.update === 'function') {
-              controls.update();
-            }
-          }
-        } catch (e) {
-          // スキップ
-        }
-      }
+    window.addEventListener('resize', () => {
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      updateAspect(activeCamera);
+    });
 
-      function toggleCameraMode() {
-        try {
-          const win = frame.contentWindow;
-          if (!win) return;
-          const scene = win.scene || win.__THREE_SCENE__;
-          const cam = findGlbCamera(scene);
+    let prevTime = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min((now - prevTime) / 1000, 0.05);
+      prevTime = now;
 
-          if (!useGlbCamera) {
-            if (!cam) return;
-            setWorldPlacementMode(true);
-            glbCam = cam;
-            if (!originalCamera) {
-              originalCamera = win.camera || win.__THREE_CAMERA__ || null;
-            }
-            baseQuat = glbCam.quaternion.clone();
-            yaw = 0;
-            pitch = 0;
-            useGlbCamera = true;
-            applyCameraReference(glbCam);
-          } else {
-            useGlbCamera = false;
-            if (glbCam && baseQuat) {
-              glbCam.quaternion.copy(baseQuat);
-            }
-            if (originalCamera) {
-              applyCameraReference(originalCamera);
-            }
-          }
-        } catch (e) {
-          // クロスオリジンまたは初期化待機中はスキップ
-        }
-      }
+      updatePhysicsAndMovement(dt);
+      renderer.render(scene, activeCamera);
+    }
 
-      function handleKeyDown(e) {
-        if (e.key === 'c' || e.key === 'C' || e.code === 'KeyC') {
-          toggleCameraMode();
-        }
-      }
-
-      function handlePointerDown(e) {
-        if (!useGlbCamera) return;
-        isDragging = true;
-        lastX = e.clientX;
-        lastY = e.clientY;
-      }
-
-      function handlePointerMove(e) {
-        if (!useGlbCamera || !isDragging || !glbCam || !baseQuat) return;
-        const dx = e.clientX - lastX;
-        const dy = e.clientY - lastY;
-        lastX = e.clientX;
-        lastY = e.clientY;
-
-        const sensitivity = 0.004;
-        yaw -= dx * sensitivity;
-        pitch -= dy * sensitivity;
-        pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, pitch));
-
-        try {
-          const win = frame.contentWindow;
-          const THREE = win && win.THREE;
-          if (THREE && THREE.Euler && THREE.Quaternion) {
-            const lookEuler = new THREE.Euler(pitch, yaw, 0, 'YXZ');
-            const lookQuat = new THREE.Quaternion().setFromEuler(lookEuler);
-            glbCam.quaternion.copy(baseQuat).multiply(lookQuat);
-          } else {
-            glbCam.rotation.y += -dx * sensitivity;
-            glbCam.rotation.x += -dy * sensitivity;
-          }
-        } catch (err) {
-          // スキップ
-        }
-      }
-
-      function handlePointerUp() {
-        isDragging = false;
-      }
-
-      function bindEventsToTarget(target) {
-        if (!target || target.__glbCamEventsBound) return;
-        target.__glbCamEventsBound = true;
-        target.addEventListener('keydown', handleKeyDown, true);
-        target.addEventListener('pointerdown', handlePointerDown, true);
-        target.addEventListener('pointermove', handlePointerMove, true);
-        target.addEventListener('pointerup', handlePointerUp, true);
-      }
-
-      bindEventsToTarget(window);
-      bindEventsToTarget(document);
-
-      frame.addEventListener('load', () => {
-        try {
-          const win = frame.contentWindow;
-          const doc = frame.contentDocument || (win && win.document);
-          bindEventsToTarget(win);
-          bindEventsToTarget(doc);
-        } catch (e) {
-          // クロスオリジン時は親ウィンドウ側イベントで対応
-        }
-      });
-
-      setInterval(() => {
-        try {
-          const win = frame.contentWindow;
-          const scene = win && (win.scene || win.__THREE_SCENE__);
-          if (!scene) return;
-          const cam = findGlbCamera(scene);
-          if (cam && !glbCam) {
-            glbCam = cam;
-            baseQuat = glbCam.quaternion.clone();
-          }
-          if (useGlbCamera && glbCam) {
-            setWorldPlacementMode(true);
-            applyCameraReference(glbCam);
-          }
-        } catch (e) {
-          // スキップ
-        }
-      }, 200);
-    })();
+    requestAnimationFrame(animate);
   </script>
 </body>
 </html>
