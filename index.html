@@ -73,6 +73,7 @@
       font-size: 12px;
       line-height: 1.45;
       color: #e5e7eb;
+      white-space: pre-line;
     }
     .hint {
       font-size: 11px;
@@ -100,7 +101,7 @@
         <input id="glb-input" type="file" accept=".glb,model/gltf-binary" />
       </div>
       <div id="status">GLBファイルを選択してください。</div>
-      <div class="hint">移動: WASD / 矢印キー ｜ 視点: 画面を指でドラッグ ｜ 地面判定レーザー長: 1.475</div>
+      <div class="hint">移動: WASD / 矢印キー ｜ 視点: 画面を指でドラッグ ｜ 地面レーザー: 1.475 ｜ 壁レーザー: 1.0</div>
     </div>
   </div>
 
@@ -108,11 +109,15 @@
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    const LASER_LENGTH = 1.475;
+    const FLOOR_LASER_LENGTH = 1.475; // 地面判定レーザー（カメラY基準で Y - 1.475）
+    const WALL_LASER_LENGTH = 1.0;    // 壁判定レーザーの長さ（約1.0）
     const GRAVITY = -24.0;
     const MOVE_SPEED = 4.5;
     const LOOK_SENSITIVITY = 0.0045;
-    const WALL_RADIUS = 0.35;
+    const BODY_CLEARANCE = 0.35;      // 壁手前で止める余裕距離
+
+    // 目線高さ(0)から足元(-1.475)までの水平レーザー高さオフセット
+    const WALL_HEIGHT_OFFSETS = [0, -0.35, -0.7, -1.05, -1.35];
 
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('glb-input');
@@ -143,7 +148,7 @@
       1000
     );
     fallbackCamera.name = 'fallback_camera';
-    fallbackCamera.position.set(0, LASER_LENGTH, 3);
+    fallbackCamera.position.set(0, FLOOR_LASER_LENGTH, 3);
 
     let activeCamera = fallbackCamera;
     let currentModel = null;
@@ -161,16 +166,17 @@
 
     const downRaycaster = new THREE.Raycaster();
     downRaycaster.near = 0;
-    downRaycaster.far = LASER_LENGTH;
+    downRaycaster.far = FLOOR_LASER_LENGTH;
 
     const wallRaycaster = new THREE.Raycaster();
-    wallRaycaster.near = 0.01;
-    wallRaycaster.far = WALL_RADIUS + 0.15;
+    wallRaycaster.near = 0;
+    wallRaycaster.far = WALL_LASER_LENGTH;
 
     const downDir = new THREE.Vector3(0, -1, 0);
     const forwardVec = new THREE.Vector3();
     const rightVec = new THREE.Vector3();
     const moveDir = new THREE.Vector3();
+    const rayOrigin = new THREE.Vector3();
     const worldUp = new THREE.Vector3(0, 1, 0);
 
     function syncAnglesFromCamera(cam) {
@@ -196,7 +202,6 @@
       return meshes;
     }
 
-    // gltf.cameras と gltf.scene の両方を走査して名前 "camera" のカメラを検索
     function findTargetCamera(gltf, targetName = 'camera') {
       const allCameras = [];
       const seen = new Set();
@@ -281,14 +286,14 @@
           activeCamera = targetCam;
           statusEl.textContent =
             `読込完了: ${file.name}\n` +
-            `切替先: "${activeCamera.name}" (${activeCamera.type}) ｜ 検出カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
+            `切替先: "${activeCamera.name}" (${activeCamera.type}) ｜ カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
         } else {
-          fallbackCamera.position.set(0, LASER_LENGTH, 3);
-          fallbackCamera.lookAt(0, LASER_LENGTH, 0);
+          fallbackCamera.position.set(0, FLOOR_LASER_LENGTH, 3);
+          fallbackCamera.lookAt(0, FLOOR_LASER_LENGTH, 0);
           activeCamera = fallbackCamera;
           statusEl.textContent =
             `読込完了: ${file.name}\n` +
-            `"camera" が見つからなかったため代替カメラを使用 ｜ 検出カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
+            `"camera" 未検出のため代替カメラ使用 ｜ カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
         }
 
         updateAspect(activeCamera);
@@ -352,16 +357,48 @@
     renderer.domElement.addEventListener('pointerup', endDrag);
     renderer.domElement.addEventListener('pointercancel', endDrag);
 
-    function canMoveHorizontal(stepVec) {
-      const len = stepVec.length();
-      if (len < 1e-6 || collisionMeshes.length === 0) return true;
+    // 薄い壁（片面ポリゴン）も確実に検知するため、進行方向と逆方向の両方で判定
+    function rayHitsWall(origin, dir, maxDist) {
+      wallRaycaster.set(origin, dir);
+      wallRaycaster.far = maxDist;
+      const forwardHits = wallRaycaster.intersectObjects(collisionMeshes, true);
+      if (forwardHits.length > 0 && forwardHits[0].distance <= maxDist) {
+        return true;
+      }
+
+      // 移動先の少し先から手前へ戻すレイで裏面・薄い板のすり抜けを防止
+      const probeOrigin = origin.clone().addScaledVector(dir, Math.min(maxDist, WALL_LASER_LENGTH));
+      const revDir = dir.clone().negate();
+      wallRaycaster.set(probeOrigin, revDir);
+      wallRaycaster.far = Math.min(maxDist, WALL_LASER_LENGTH);
+      const revHits = wallRaycaster.intersectObjects(collisionMeshes, true);
+      if (revHits.length > 0 && revHits[0].distance <= maxDist) {
+        return true;
+      }
+
+      return false;
+    }
+
+    // 壁に当たったら滑らずその場に留まる判定（レーザー長は最大 WALL_LASER_LENGTH = 1.0）
+    function canMoveWithoutHittingWall(stepVec) {
+      const stepLen = stepVec.length();
+      if (stepLen < 1e-6 || collisionMeshes.length === 0) return true;
 
       const dir = stepVec.clone().normalize();
-      wallRaycaster.set(activeCamera.position, dir);
-      wallRaycaster.far = len + WALL_RADIUS;
+      const checkDist = Math.min(stepLen + BODY_CLEARANCE, WALL_LASER_LENGTH);
 
-      const hits = wallRaycaster.intersectObjects(collisionMeshes, true);
-      return hits.length === 0;
+      for (const yOffset of WALL_HEIGHT_OFFSETS) {
+        rayOrigin.set(
+          activeCamera.position.x,
+          activeCamera.position.y + yOffset,
+          activeCamera.position.z
+        );
+        if (rayHitsWall(rayOrigin, dir, checkDist)) {
+          return false;
+        }
+      }
+
+      return true;
     }
 
     function updatePhysicsAndMovement(dt) {
@@ -383,28 +420,26 @@
       if (moveDir.lengthSq() > 0) {
         moveDir.normalize().multiplyScalar(MOVE_SPEED * dt);
 
-        const stepX = new THREE.Vector3(moveDir.x, 0, 0);
-        if (canMoveHorizontal(stepX)) {
-          activeCamera.position.x += stepX.x;
-        }
-
-        const stepZ = new THREE.Vector3(0, 0, moveDir.z);
-        if (canMoveHorizontal(stepZ)) {
-          activeCamera.position.z += stepZ.z;
+        // 壁に当たったらその場に留まる（X・Zを分割せず移動ベクトル全体で判定）
+        if (canMoveWithoutHittingWall(moveDir)) {
+          activeCamera.position.x += moveDir.x;
+          activeCamera.position.z += moveDir.z;
         }
       }
 
+      // 重力適用
       verticalVelocity += GRAVITY * dt;
       activeCamera.position.y += verticalVelocity * dt;
 
+      // 地面判定レーザー（カメラY基準で Y - 1.475）
       if (collisionMeshes.length > 0) {
         downRaycaster.set(activeCamera.position, downDir);
-        downRaycaster.far = LASER_LENGTH;
+        downRaycaster.far = FLOOR_LASER_LENGTH;
 
         const hits = downRaycaster.intersectObjects(collisionMeshes, true);
         if (hits.length > 0 && verticalVelocity <= 0) {
           const groundY = hits[0].point.y;
-          activeCamera.position.y = groundY + LASER_LENGTH;
+          activeCamera.position.y = groundY + FLOOR_LASER_LENGTH;
           verticalVelocity = 0;
         }
       }
