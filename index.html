@@ -195,6 +195,29 @@
         return found;
       }
 
+      function applyCameraReference(targetCam) {
+        try {
+          const win = frame.contentWindow;
+          if (!win || !targetCam) return;
+          if ('camera' in win) {
+            win.camera = targetCam;
+          }
+          if ('__THREE_CAMERA__' in win) {
+            win.__THREE_CAMERA__ = targetCam;
+          }
+          const controls = win.controls || win.orbitControls || win.__THREE_CONTROLS__;
+          if (controls) {
+            controls.object = targetCam;
+            controls.enabled = !useGlbCamera;
+            if (typeof controls.update === 'function') {
+              controls.update();
+            }
+          }
+        } catch (e) {
+          // スキップ
+        }
+      }
+
       function toggleCameraMode() {
         try {
           const win = frame.contentWindow;
@@ -205,32 +228,22 @@
           if (!useGlbCamera) {
             if (!cam) return;
             glbCam = cam;
-            if (!originalCamera && win.camera) {
-              originalCamera = win.camera;
-            }
-            if (win.camera && win.camera !== glbCam) {
-              originalCamera = win.camera;
-              win.camera = glbCam;
-            }
-            if (win.__THREE_CAMERA__ && win.__THREE_CAMERA__ !== glbCam) {
-              originalCamera = win.__THREE_CAMERA__;
-              win.__THREE_CAMERA__ = glbCam;
+            if (!originalCamera) {
+              originalCamera = win.camera || win.__THREE_CAMERA__ || null;
             }
             baseQuat = glbCam.quaternion.clone();
             yaw = 0;
             pitch = 0;
             useGlbCamera = true;
+            applyCameraReference(glbCam);
           } else {
-            if (win.camera && originalCamera) {
-              win.camera = originalCamera;
-            }
-            if (win.__THREE_CAMERA__ && originalCamera) {
-              win.__THREE_CAMERA__ = originalCamera;
-            }
+            useGlbCamera = false;
             if (glbCam && baseQuat) {
               glbCam.quaternion.copy(baseQuat);
             }
-            useGlbCamera = false;
+            if (originalCamera) {
+              applyCameraReference(originalCamera);
+            }
           }
         } catch (e) {
           // クロスオリジンまたは初期化待機中はスキップ
@@ -238,7 +251,7 @@
       }
 
       function handleKeyDown(e) {
-        if (e.key === 'c' || e.key === 'C') {
+        if (e.key === 'c' || e.key === 'C' || e.code === 'KeyC') {
           toggleCameraMode();
         }
       }
@@ -316,14 +329,7 @@
             baseQuat = glbCam.quaternion.clone();
           }
           if (useGlbCamera && glbCam) {
-            if (win.camera && win.camera !== glbCam) {
-              originalCamera = win.camera;
-              win.camera = glbCam;
-            }
-            if (win.__THREE_CAMERA__ && win.__THREE_CAMERA__ !== glbCam) {
-              originalCamera = win.__THREE_CAMERA__;
-              win.__THREE_CAMERA__ = glbCam;
-            }
+            applyCameraReference(glbCam);
           }
         } catch (e) {
           // スキップ
