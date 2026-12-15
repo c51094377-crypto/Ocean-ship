@@ -193,7 +193,7 @@
     <div class="telegraph-title">ENGINE TELEGRAPH</div>
     <div id="telegraph-readout" class="telegraph-readout">STOP (0.0)</div>
     <div id="telegraph-steps" class="telegraph-steps"></div>
-    <div class="telegraph-hint">操舵輪E後 W: 前進/増速 ｜ S: 後進/減速</div>
+    <div class="telegraph-hint">W: 増速/前進 ｜ S: 減速/後進</div>
   </div>
 
   <script type="module">
@@ -284,14 +284,17 @@
     scene.add(lightGroup5);
     const tempWorldPos = new THREE.Vector3();
 
-    // 操舵輪（グループ「操舵輪」とその子メッシュ・A/D回転）・中型水先案内船グループ
+    // 操舵輪（グループ「操舵輪」とその子メッシュ・A/D回転）と中型水先案内船グループ
     let steeringWheelGroup = null;
     let steeringWheelMeshes = [];
-    let pilotBoatGroup = null;
     let isSteeringControlActive = false;
+    let pilotBoatGroup = null;
+    let pilotBoatSubGroups = [];
+    let pilotBoatMeshes = [];
     const STEERING_WHEEL_SPEED = 1.4; // rad/s
-    const STEERING_AIM_MAX_DISTANCE = 15.0;
     const centerAimRaycaster = new THREE.Raycaster();
+    centerAimRaycaster.near = 0;
+    centerAimRaycaster.far = Infinity;
     const screenCenterNDC = new THREE.Vector2(0, 0);
 
     // 小型船舶等のテレグラフ段階（Wで上へ、Sで下へ）
@@ -312,7 +315,8 @@
     function renderTelegraphUI() {
       const currentStage = TELEGRAPH_STAGES[telegraphIndex];
       const signStr = currentStage.speed > 0 ? `+${currentStage.speed.toFixed(1)}` : currentStage.speed.toFixed(1);
-      telegraphReadoutEl.textContent = `${currentStage.label} (${signStr})`;
+      const modeLabel = isSteeringControlActive ? ' [ACTIVE]' : ' [STANDBY]';
+      telegraphReadoutEl.textContent = `${currentStage.label} (${signStr})${modeLabel}`;
 
       telegraphStepsEl.innerHTML = '';
       TELEGRAPH_STAGES.forEach((stage, idx) => {
@@ -408,7 +412,6 @@
 
     function setupSteeringWheel(root) {
       steeringWheelGroup = findObjectByName(root, '操舵輪', true);
-      pilotBoatGroup = findObjectByName(root, '中型水先案内船', true);
       steeringWheelMeshes = [];
       isSteeringControlActive = false;
 
@@ -419,15 +422,34 @@
           }
         });
       }
+
+      pilotBoatGroup = findObjectByName(root, '中型水先案内船', true);
+      pilotBoatSubGroups = [];
+      pilotBoatMeshes = [];
+      if (pilotBoatGroup) {
+        pilotBoatGroup.traverse((child) => {
+          if (child !== pilotBoatGroup && (child.isGroup || child.type === 'Group' || child.children.length > 0)) {
+            pilotBoatSubGroups.push(child);
+          }
+          if (child.isMesh && child.geometry) {
+            pilotBoatMeshes.push(child);
+          }
+        });
+      }
+      renderTelegraphUI();
     }
 
     function isCenterDotAimingAtSteeringWheelMesh() {
       if (!steeringWheelGroup || steeringWheelMeshes.length === 0 || !activeCamera) return false;
+      activeCamera.updateMatrixWorld(true);
+      if (currentModel) {
+        currentModel.updateWorldMatrix(true, true);
+      }
       centerAimRaycaster.near = 0;
-      centerAimRaycaster.far = STEERING_AIM_MAX_DISTANCE;
+      centerAimRaycaster.far = Infinity;
       centerAimRaycaster.setFromCamera(screenCenterNDC, activeCamera);
       const hits = centerAimRaycaster.intersectObjects(steeringWheelMeshes, true);
-      return hits.length > 0 && hits[0].distance <= STEERING_AIM_MAX_DISTANCE;
+      return hits.length > 0;
     }
 
     function applySteeringWheelRotation(dt) {
@@ -436,38 +458,10 @@
       if (keys.has('KeyA')) wheelDelta -= STEERING_WHEEL_SPEED * dt;
       if (keys.has('KeyD')) wheelDelta += STEERING_WHEEL_SPEED * dt;
       if (wheelDelta !== 0) {
-        steeringWheelGroup.rotation.x += wheelDelta;
+        steeringWheelGroup.rotation.y += wheelDelta;
         if (currentModel) {
           currentModel.updateWorldMatrix(true, true);
         }
-      }
-    }
-
-    function applyPilotBoatTelegraphMovement(dt) {
-      if (!isSteeringControlActive || !pilotBoatGroup) return;
-      const telegraphSpeed = TELEGRAPH_STAGES[telegraphIndex].speed;
-      if (Math.abs(telegraphSpeed) <= 1e-6) return;
-
-      activeCamera.getWorldDirection(forwardVec);
-      forwardVec.y = 0;
-      if (forwardVec.lengthSq() > 1e-8) {
-        forwardVec.normalize();
-      } else {
-        forwardVec.set(0, 0, -1);
-      }
-
-      const boatStepX = forwardVec.x * telegraphSpeed * dt;
-      const boatStepZ = forwardVec.z * telegraphSpeed * dt;
-      pilotBoatGroup.position.x += boatStepX;
-      pilotBoatGroup.position.z += boatStepZ;
-
-      if (steeringWheelGroup && steeringWheelGroup.parent !== pilotBoatGroup) {
-        steeringWheelGroup.position.x += boatStepX;
-        steeringWheelGroup.position.z += boatStepZ;
-      }
-
-      if (currentModel) {
-        currentModel.updateWorldMatrix(true, true);
       }
     }
 
@@ -726,8 +720,10 @@
       if (e.code === 'KeyE' && !e.repeat) {
         if (isSteeringControlActive) {
           isSteeringControlActive = false;
+          renderTelegraphUI();
         } else if (isCenterDotAimingAtSteeringWheelMesh()) {
           isSteeringControlActive = true;
+          renderTelegraphUI();
         }
       }
 
@@ -871,7 +867,6 @@
     function updatePhysicsAndMovement(dt, nowSec) {
       applyPartRotations(dt);
       applySteeringWheelRotation(dt);
-      applyPilotBoatTelegraphMovement(dt);
       updateLightPositionsAndVisibility(nowSec);
 
       activeCamera.getWorldDirection(forwardVec);
@@ -897,6 +892,32 @@
         if (canMoveWithoutHittingWall(moveDir)) {
           activeCamera.position.x += moveDir.x;
           activeCamera.position.z += moveDir.z;
+        }
+      }
+
+      if (isSteeringControlActive) {
+        const telegraphSpeed = TELEGRAPH_STAGES[telegraphIndex].speed;
+        if (Math.abs(telegraphSpeed) > 1e-6) {
+          const vesselStep = forwardVec.clone().multiplyScalar(telegraphSpeed * dt);
+          if (pilotBoatGroup) {
+            pilotBoatGroup.position.x += vesselStep.x;
+            pilotBoatGroup.position.z += vesselStep.z;
+            for (const subGroup of pilotBoatSubGroups) {
+              if (subGroup.parent === pilotBoatGroup) {
+                subGroup.updateMatrixWorld(true);
+              }
+            }
+            for (const mesh of pilotBoatMeshes) {
+              if (mesh.parent === pilotBoatGroup) {
+                mesh.updateMatrixWorld(true);
+              }
+            }
+            if (currentModel) {
+              currentModel.updateWorldMatrix(true, true);
+            }
+          }
+          activeCamera.position.x += vesselStep.x;
+          activeCamera.position.z += vesselStep.z;
         }
       }
 
