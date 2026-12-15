@@ -101,7 +101,7 @@
         <input id="glb-input" type="file" accept=".glb,model/gltf-binary" />
       </div>
       <div id="status">GLBファイルを選択してください。</div>
-      <div class="hint">移動: WASD / 矢印キー ｜ ジャンプ: Space(高さ約1.0) ｜ 視点: 指ドラッグ</div>
+      <div class="hint">移動: WASD / 矢印キー ｜ ジャンプ: Space(高さ約1.0) ｜ 視点: 指ドラッグ ｜ 1/2: モード切替(Q/E: L2旋回, R/F: L3/L4回転)</div>
     </div>
   </div>
 
@@ -157,6 +157,16 @@
     let currentModel = null;
     let collisionMeshes = [];
 
+    // 1/2キーで切り替える対象オブジェクトと回転状態
+    let activePartMode = 1;
+    let groupL2 = null;
+    let meshL3 = null;
+    let meshL4 = null;
+    let l3AngleDeg = 0; // 0° 〜 -76°
+    let l4AngleDeg = 0; // 0° 〜 -161°
+    const L2_TURN_SPEED = 1.4;    // rad/s
+    const RF_ROT_SPEED = 90.0;    // deg/s
+
     const euler = new THREE.Euler(0, 0, 0, 'YXZ');
     let yaw = 0;
     let pitch = 0;
@@ -205,6 +215,65 @@
         }
       });
       return meshes;
+    }
+
+    function findObjectByName(root, targetName, preferGroup = false) {
+      if (!root) return null;
+      let groupMatch = null;
+      let anyMatch = null;
+
+      root.traverse((obj) => {
+        if (obj.name === targetName) {
+          if (!anyMatch) anyMatch = obj;
+          if (preferGroup && !groupMatch && (obj.isGroup || obj.type === 'Group' || obj.children.length > 0)) {
+            groupMatch = obj;
+          }
+        }
+      });
+
+      return preferGroup ? (groupMatch || anyMatch) : anyMatch;
+    }
+
+    function applyPartRotations(dt) {
+      let rotatedAny = false;
+
+      if (activePartMode === 1) {
+        if (groupL2) {
+          let turnDelta = 0;
+          if (keys.has('KeyQ')) turnDelta += L2_TURN_SPEED * dt;
+          if (keys.has('KeyE')) turnDelta -= L2_TURN_SPEED * dt;
+          if (turnDelta !== 0) {
+            groupL2.rotation.y += turnDelta;
+            rotatedAny = true;
+          }
+        }
+
+        if (meshL3) {
+          let rfDelta = 0;
+          if (keys.has('KeyR')) rfDelta += RF_ROT_SPEED * dt;
+          if (keys.has('KeyF')) rfDelta -= RF_ROT_SPEED * dt;
+          if (rfDelta !== 0) {
+            l3AngleDeg = THREE.MathUtils.clamp(l3AngleDeg + rfDelta, -76, 0);
+            meshL3.rotation.z = THREE.MathUtils.degToRad(l3AngleDeg);
+            rotatedAny = true;
+          }
+        }
+      } else if (activePartMode === 2) {
+        if (meshL4) {
+          let rfDelta = 0;
+          if (keys.has('KeyR')) rfDelta += RF_ROT_SPEED * dt;
+          if (keys.has('KeyF')) rfDelta -= RF_ROT_SPEED * dt;
+          if (rfDelta !== 0) {
+            l4AngleDeg = THREE.MathUtils.clamp(l4AngleDeg + rfDelta, -161, 0);
+            meshL4.rotation.z = THREE.MathUtils.degToRad(l4AngleDeg);
+            rotatedAny = true;
+          }
+        }
+      }
+
+      if (rotatedAny && currentModel) {
+        currentModel.updateWorldMatrix(true, true);
+      }
     }
 
     function findTargetCamera(gltf, targetName = 'camera') {
@@ -269,6 +338,12 @@
         scene.add(currentModel);
         currentModel.updateMatrixWorld(true);
 
+        groupL2 = findObjectByName(currentModel, 'L2', true);
+        meshL3 = findObjectByName(currentModel, 'L3', false);
+        meshL4 = findObjectByName(currentModel, 'L4', false);
+        l3AngleDeg = meshL3 ? THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(meshL3.rotation.z), -76, 0) : 0;
+        l4AngleDeg = meshL4 ? THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(meshL4.rotation.z), -161, 0) : 0;
+
         collisionMeshes = collectMeshes(currentModel);
 
         const { camera: targetCam, foundNames } = findTargetCamera(gltf, 'camera');
@@ -291,14 +366,14 @@
           activeCamera = targetCam;
           statusEl.textContent =
             `読込完了: ${file.name}\n` +
-            `切替先: "${activeCamera.name}" (${activeCamera.type}) ｜ カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
+            `切替先: "${activeCamera.name}" (${activeCamera.type}) ｜ カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length} ｜ モード: ${activePartMode}`;
         } else {
           fallbackCamera.position.set(0, FLOOR_LASER_LENGTH, 3);
           fallbackCamera.lookAt(0, FLOOR_LASER_LENGTH, 0);
           activeCamera = fallbackCamera;
           statusEl.textContent =
             `読込完了: ${file.name}\n` +
-            `"camera" 未検出のため代替カメラ使用 ｜ カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
+            `"camera" 未検出のため代替カメラ使用 ｜ カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length} ｜ モード: ${activePartMode}`;
         }
 
         updateAspect(activeCamera);
@@ -323,6 +398,11 @@
     });
 
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'Digit1' || e.code === 'Numpad1') {
+        activePartMode = 1;
+      } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
+        activePartMode = 2;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         if (isGrounded) {
@@ -453,6 +533,8 @@
     }
 
     function updatePhysicsAndMovement(dt) {
+      applyPartRotations(dt);
+
       activeCamera.getWorldDirection(forwardVec);
       forwardVec.y = 0;
       if (forwardVec.lengthSq() > 1e-8) {
