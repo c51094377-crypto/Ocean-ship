@@ -51,6 +51,7 @@
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      margin-bottom: 6px;
     }
     label.file-btn {
       display: inline-block;
@@ -107,7 +108,6 @@
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    // 判定用レーザーの長さ（カメラY基準で Y - 1.475）
     const LASER_LENGTH = 1.475;
     const GRAVITY = -24.0;
     const MOVE_SPEED = 4.5;
@@ -129,7 +129,6 @@
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x20242c);
 
-    // 照明
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
     scene.add(hemiLight);
 
@@ -137,33 +136,29 @@
     dirLight.position.set(10, 20, 10);
     scene.add(dirLight);
 
-    // フォールバック用カメラ（GLB内に "camera" がない場合に使用）
     const fallbackCamera = new THREE.PerspectiveCamera(
       70,
       window.innerWidth / window.innerHeight,
       0.05,
       1000
     );
+    fallbackCamera.name = 'fallback_camera';
     fallbackCamera.position.set(0, LASER_LENGTH, 3);
 
     let activeCamera = fallbackCamera;
     let currentModel = null;
     let collisionMeshes = [];
 
-    // 視点回転（首を回すようにYaw・Pitchを管理）
     const euler = new THREE.Euler(0, 0, 0, 'YXZ');
     let yaw = 0;
     let pitch = 0;
     let verticalVelocity = 0;
-    let isGrounded = false;
 
-    // 入力状態
     const keys = new Set();
     let isDragging = false;
     let lastPointerX = 0;
     let lastPointerY = 0;
 
-    // Raycaster（下向き重力・接地判定用 / 水平壁判定用）
     const downRaycaster = new THREE.Raycaster();
     downRaycaster.near = 0;
     downRaycaster.far = LASER_LENGTH;
@@ -201,27 +196,45 @@
       return meshes;
     }
 
-    function findNamedCamera(gltf, targetName) {
-      const lowerTarget = targetName.toLowerCase();
+    // gltf.cameras と gltf.scene の両方を走査して名前 "camera" のカメラを検索
+    function findTargetCamera(gltf, targetName = 'camera') {
+      const allCameras = [];
+      const seen = new Set();
 
       if (Array.isArray(gltf.cameras)) {
-        const matchedFromList = gltf.cameras.find(
-          (cam) => (cam.name || '').toLowerCase() === lowerTarget
-        );
-        if (matchedFromList) return matchedFromList;
+        for (const cam of gltf.cameras) {
+          if (cam && !seen.has(cam)) {
+            seen.add(cam);
+            allCameras.push(cam);
+          }
+        }
       }
 
-      let matchedFromScene = null;
-      gltf.scene.traverse((obj) => {
-        if (!matchedFromScene && obj.isCamera && (obj.name || '').toLowerCase() === lowerTarget) {
-          matchedFromScene = obj;
-        }
-      });
-      return matchedFromScene;
+      if (gltf.scene) {
+        gltf.scene.traverse((obj) => {
+          if ((obj.isCamera || obj.type === 'PerspectiveCamera') && !seen.has(obj)) {
+            seen.add(obj);
+            allCameras.push(obj);
+          }
+        });
+      }
+
+      const exactMatch = allCameras.find((cam) => cam.name === targetName);
+      if (exactMatch) {
+        return { camera: exactMatch, foundNames: allCameras.map((c) => c.name || '(無名)') };
+      }
+
+      const caseInsensitiveMatch = allCameras.find(
+        (cam) => (cam.name || '').toLowerCase() === targetName.toLowerCase()
+      );
+      return {
+        camera: caseInsensitiveMatch || null,
+        foundNames: allCameras.map((c) => c.name || '(無名)')
+      };
     }
 
     function updateAspect(cam) {
-      if (cam && cam.isPerspectiveCamera) {
+      if (cam && 'aspect' in cam) {
         cam.aspect = window.innerWidth / window.innerHeight;
         cam.updateProjectionMatrix();
       }
@@ -244,40 +257,46 @@
 
         currentModel = gltf.scene;
         scene.add(currentModel);
+        currentModel.updateMatrixWorld(true);
+
         collisionMeshes = collectMeshes(currentModel);
 
-        const foundCamera = findNamedCamera(gltf, 'camera');
-        if (foundCamera) {
-          // 親階層のワールド座標・回転を反映してシーン直下へ移すことで、移動・重力・首振りを干渉なく適用
-          foundCamera.updateWorldMatrix(true, false);
+        const { camera: targetCam, foundNames } = findTargetCamera(gltf, 'camera');
+        const namesText = foundNames.length > 0 ? foundNames.join(', ') : 'なし';
+
+        if (targetCam) {
+          targetCam.updateWorldMatrix(true, false);
           const worldPos = new THREE.Vector3();
           const worldQuat = new THREE.Quaternion();
-          foundCamera.getWorldPosition(worldPos);
-          foundCamera.getWorldQuaternion(worldQuat);
+          targetCam.getWorldPosition(worldPos);
+          targetCam.getWorldQuaternion(worldQuat);
 
-          if (foundCamera.parent) {
-            foundCamera.parent.remove(foundCamera);
+          if (targetCam.parent) {
+            targetCam.parent.remove(targetCam);
           }
-          scene.add(foundCamera);
-          foundCamera.position.copy(worldPos);
-          foundCamera.quaternion.copy(worldQuat);
+          scene.add(targetCam);
+          targetCam.position.copy(worldPos);
+          targetCam.quaternion.copy(worldQuat);
 
-          activeCamera = foundCamera;
-          statusEl.textContent = `読込完了: ${file.name}｜カメラ「camera」に自動切替（メッシュ: ${collisionMeshes.length}）`;
+          activeCamera = targetCam;
+          statusEl.textContent =
+            `読込完了: ${file.name}\n` +
+            `切替先: "${activeCamera.name}" (${activeCamera.type}) ｜ 検出カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
         } else {
           fallbackCamera.position.set(0, LASER_LENGTH, 3);
           fallbackCamera.lookAt(0, LASER_LENGTH, 0);
           activeCamera = fallbackCamera;
-          statusEl.textContent = `読込完了: ${file.name}｜「camera」未検出のため代替カメラ使用（メッシュ: ${collisionMeshes.length}）`;
+          statusEl.textContent =
+            `読込完了: ${file.name}\n` +
+            `"camera" が見つからなかったため代替カメラを使用 ｜ 検出カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length}`;
         }
 
         updateAspect(activeCamera);
         syncAnglesFromCamera(activeCamera);
         verticalVelocity = 0;
-        isGrounded = false;
       } catch (err) {
         console.error(err);
-        statusEl.textContent = `読み込みエラー: ${file.name}`;
+        statusEl.textContent = `読み込みエラー: ${file.name} (${err?.message || err})`;
       } finally {
         URL.revokeObjectURL(objectUrl);
       }
@@ -287,10 +306,10 @@
       const file = e.target.files?.[0];
       if (file) {
         loadGlbFile(file);
+        e.target.value = '';
       }
     });
 
-    // キーボード操作（WASD / 矢印キー）
     window.addEventListener('keydown', (e) => {
       keys.add(e.code);
     });
@@ -302,7 +321,6 @@
       isDragging = false;
     });
 
-    // 指ドラッグ（Pointer Eventsでタッチ・マウス両対応）
     renderer.domElement.addEventListener('pointerdown', (e) => {
       isDragging = true;
       lastPointerX = e.clientX;
@@ -334,7 +352,6 @@
     renderer.domElement.addEventListener('pointerup', endDrag);
     renderer.domElement.addEventListener('pointercancel', endDrag);
 
-    // 水平方向の壁当たり判定
     function canMoveHorizontal(stepVec) {
       const len = stepVec.length();
       if (len < 1e-6 || collisionMeshes.length === 0) return true;
@@ -347,9 +364,7 @@
       return hits.length === 0;
     }
 
-    // 重力と Y - 1.475 の下向き判定レーザー処理
     function updatePhysicsAndMovement(dt) {
-      // 1. カメラ基準の水平前方・右方向を計算
       activeCamera.getWorldDirection(forwardVec);
       forwardVec.y = 0;
       if (forwardVec.lengthSq() > 1e-8) {
@@ -359,7 +374,6 @@
       }
       rightVec.crossVectors(forwardVec, worldUp).normalize();
 
-      // 2. WASD入力ベクトル作成
       moveDir.set(0, 0, 0);
       if (keys.has('KeyW') || keys.has('ArrowUp')) moveDir.add(forwardVec);
       if (keys.has('KeyS') || keys.has('ArrowDown')) moveDir.sub(forwardVec);
@@ -369,7 +383,6 @@
       if (moveDir.lengthSq() > 0) {
         moveDir.normalize().multiplyScalar(MOVE_SPEED * dt);
 
-        // X方向とZ方向を個別に判定して壁沿いスライドを可能にする
         const stepX = new THREE.Vector3(moveDir.x, 0, 0);
         if (canMoveHorizontal(stepX)) {
           activeCamera.position.x += stepX.x;
@@ -381,12 +394,9 @@
         }
       }
 
-      // 3. 重力適用
       verticalVelocity += GRAVITY * dt;
       activeCamera.position.y += verticalVelocity * dt;
 
-      // 4. カメラ現在位置から下向きに長さ LASER_LENGTH (1.475) のレーザーを照射
-      // 床面がカメラの Y - 1.475 以内にあれば、カメラの足元高さを床面 + LASER_LENGTH に合わせる
       if (collisionMeshes.length > 0) {
         downRaycaster.set(activeCamera.position, downDir);
         downRaycaster.far = LASER_LENGTH;
@@ -396,20 +406,15 @@
           const groundY = hits[0].point.y;
           activeCamera.position.y = groundY + LASER_LENGTH;
           verticalVelocity = 0;
-          isGrounded = true;
-        } else {
-          isGrounded = false;
         }
       }
     }
 
-    // リサイズ対応
     window.addEventListener('resize', () => {
       renderer.setSize(window.innerWidth, window.innerHeight);
       updateAspect(activeCamera);
     });
 
-    // メインループ
     let prevTime = performance.now();
     function animate(now) {
       requestAnimationFrame(animate);
