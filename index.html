@@ -164,11 +164,15 @@
         setInterval(applySceneLighting, 500);
       });
     })();
+  </script>
 
-    // GLB内の「カメラ」という名前のPerspectiveCameraへCキーで切り替え＆首を回す視点操作
-    (function initGlbCameraToggleAndHeadLook() {
+  <!-- ▼ ここから追加（GLB内「camera」PerspectiveCameraへCキー切替＆首振り視点操作） ▼ -->
+  <script>
+    (function initGlbCameraSwitchAndLookAround() {
+      const frame = document.getElementById('mapFrame');
       let useGlbCamera = false;
-      let glbCamera = null;
+      let glbCam = null;
+      let originalCamera = null;
       let baseQuat = null;
       let yaw = 0;
       let pitch = 0;
@@ -176,45 +180,64 @@
       let lastX = 0;
       let lastY = 0;
 
-      function findNamedGlbCamera() {
-        try {
-          const win = mapFrame.contentWindow;
-          const scene = win && (win.scene || win.__THREE_SCENE__);
-          if (!scene) return null;
-
-          let found = null;
-          scene.traverse((obj) => {
-            if (!found && obj && obj.isPerspectiveCamera && obj.name === 'カメラ') {
-              found = obj;
-            }
-          });
-          return found;
-        } catch (e) {
-          return null;
-        }
+      function findGlbCamera(scene) {
+        if (!scene) return null;
+        let found = null;
+        scene.traverse((obj) => {
+          if (found) return;
+          if (
+            (obj.isPerspectiveCamera || obj.type === 'PerspectiveCamera') &&
+            obj.name === 'camera'
+          ) {
+            found = obj;
+          }
+        });
+        return found;
       }
 
       function toggleCameraMode() {
-        const cam = findNamedGlbCamera();
-        if (!useGlbCamera) {
-          if (!cam) return;
-          glbCamera = cam;
-          baseQuat = glbCamera.quaternion.clone();
-          yaw = 0;
-          pitch = 0;
-          useGlbCamera = true;
-        } else {
-          useGlbCamera = false;
-          if (glbCamera && baseQuat) {
-            glbCamera.quaternion.copy(baseQuat);
+        try {
+          const win = frame.contentWindow;
+          if (!win) return;
+          const scene = win.scene || win.__THREE_SCENE__;
+          const cam = findGlbCamera(scene);
+
+          if (!useGlbCamera) {
+            if (!cam) return;
+            glbCam = cam;
+            if (!originalCamera && win.camera) {
+              originalCamera = win.camera;
+            }
+            if (win.camera && win.camera !== glbCam) {
+              originalCamera = win.camera;
+              win.camera = glbCam;
+            }
+            if (win.__THREE_CAMERA__ && win.__THREE_CAMERA__ !== glbCam) {
+              originalCamera = win.__THREE_CAMERA__;
+              win.__THREE_CAMERA__ = glbCam;
+            }
+            baseQuat = glbCam.quaternion.clone();
+            yaw = 0;
+            pitch = 0;
+            useGlbCamera = true;
+          } else {
+            if (win.camera && originalCamera) {
+              win.camera = originalCamera;
+            }
+            if (win.__THREE_CAMERA__ && originalCamera) {
+              win.__THREE_CAMERA__ = originalCamera;
+            }
+            if (glbCam && baseQuat) {
+              glbCam.quaternion.copy(baseQuat);
+            }
+            useGlbCamera = false;
           }
+        } catch (e) {
+          // クロスオリジンまたは初期化待機中はスキップ
         }
       }
 
       function handleKeyDown(e) {
-        if (e.repeat) return;
-        const tag = (e.target && e.target.tagName) || '';
-        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         if (e.key === 'c' || e.key === 'C') {
           toggleCameraMode();
         }
@@ -228,7 +251,7 @@
       }
 
       function handlePointerMove(e) {
-        if (!useGlbCamera || !isDragging) return;
+        if (!useGlbCamera || !isDragging || !glbCam || !baseQuat) return;
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
         lastX = e.clientX;
@@ -237,74 +260,75 @@
         const sensitivity = 0.004;
         yaw -= dx * sensitivity;
         pitch -= dy * sensitivity;
-        const maxPitch = Math.PI * 0.45;
-        pitch = Math.max(-maxPitch, Math.min(maxPitch, pitch));
+        pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, pitch));
+
+        try {
+          const win = frame.contentWindow;
+          const THREE = win && win.THREE;
+          if (THREE && THREE.Euler && THREE.Quaternion) {
+            const lookEuler = new THREE.Euler(pitch, yaw, 0, 'YXZ');
+            const lookQuat = new THREE.Quaternion().setFromEuler(lookEuler);
+            glbCam.quaternion.copy(baseQuat).multiply(lookQuat);
+          } else {
+            glbCam.rotation.y += -dx * sensitivity;
+            glbCam.rotation.x += -dy * sensitivity;
+          }
+        } catch (err) {
+          // スキップ
+        }
       }
 
       function handlePointerUp() {
         isDragging = false;
       }
 
-      function bindTargetEvents(target) {
-        if (!target || target.__glbCamBound) return;
-        target.__glbCamBound = true;
+      function bindEventsToTarget(target) {
+        if (!target || target.__glbCamEventsBound) return;
+        target.__glbCamEventsBound = true;
         target.addEventListener('keydown', handleKeyDown, true);
         target.addEventListener('pointerdown', handlePointerDown, true);
         target.addEventListener('pointermove', handlePointerMove, true);
         target.addEventListener('pointerup', handlePointerUp, true);
-        target.addEventListener('pointercancel', handlePointerUp, true);
       }
 
-      window.addEventListener('keydown', handleKeyDown, true);
-      window.addEventListener('pointerdown', handlePointerDown, true);
-      window.addEventListener('pointermove', handlePointerMove, true);
-      window.addEventListener('pointerup', handlePointerUp, true);
-      window.addEventListener('pointercancel', handlePointerUp, true);
+      bindEventsToTarget(window);
+      bindEventsToTarget(document);
 
-      mapFrame.addEventListener('load', () => {
+      frame.addEventListener('load', () => {
         try {
-          const win = mapFrame.contentWindow;
-          const doc = mapFrame.contentDocument || (win && win.document);
-          bindTargetEvents(win);
-          bindTargetEvents(doc);
-        } catch (e) {}
+          const win = frame.contentWindow;
+          const doc = frame.contentDocument || (win && win.document);
+          bindEventsToTarget(win);
+          bindEventsToTarget(doc);
+        } catch (e) {
+          // クロスオリジン時は親ウィンドウ側イベントで対応
+        }
       });
 
-      function updateGlbCameraLook() {
-        requestAnimationFrame(updateGlbCameraLook);
-        if (!useGlbCamera) return;
-
+      setInterval(() => {
         try {
-          const win = mapFrame.contentWindow;
+          const win = frame.contentWindow;
           const scene = win && (win.scene || win.__THREE_SCENE__);
-          const cam = findNamedGlbCamera();
-          if (!cam) {
-            useGlbCamera = false;
-            return;
+          if (!scene) return;
+          const cam = findGlbCamera(scene);
+          if (cam && !glbCam) {
+            glbCam = cam;
+            baseQuat = glbCam.quaternion.clone();
           }
-          if (cam !== glbCamera) {
-            glbCamera = cam;
-            baseQuat = glbCamera.quaternion.clone();
+          if (useGlbCamera && glbCam) {
+            if (win.camera && win.camera !== glbCam) {
+              originalCamera = win.camera;
+              win.camera = glbCam;
+            }
+            if (win.__THREE_CAMERA__ && win.__THREE_CAMERA__ !== glbCam) {
+              originalCamera = win.__THREE_CAMERA__;
+              win.__THREE_CAMERA__ = glbCam;
+            }
           }
-
-          const headQuat = new (win.THREE ? win.THREE.Quaternion : Object)();
-          if (win && win.THREE && win.THREE.Euler && win.THREE.Quaternion) {
-            const euler = new win.THREE.Euler(pitch, yaw, 0, 'YXZ');
-            const lookQuat = new win.THREE.Quaternion().setFromEuler(euler);
-            glbCamera.quaternion.copy(baseQuat).multiply(lookQuat);
-          }
-
-          if (scene && typeof scene.updateMatrixWorld === 'function') {
-            scene.updateMatrixWorld(true);
-          }
-          if (win && win.renderer && typeof win.renderer.render === 'function' && scene) {
-            win.renderer.render(scene, glbCamera);
-          }
-          void headQuat;
-        } catch (e) {}
-      }
-
-      requestAnimationFrame(updateGlbCameraLook);
+        } catch (e) {
+          // スキップ
+        }
+      }, 200);
     })();
   </script>
 </body>
