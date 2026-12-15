@@ -163,15 +163,6 @@
       text-align: center;
       margin-top: 6px;
     }
-    #ocean-world-frame {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      border: 0;
-      z-index: 1;
-      pointer-events: none;
-    }
   </style>
 
   <script type="importmap">
@@ -184,11 +175,6 @@
   </script>
 </head>
 <body>
-  <iframe
-    id="ocean-world-frame"
-    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.50&rays=0.85&wake=1.25&wkeep=1.00&cx=68.07&cy=31.79&cz=69.21&tx=0.57&ty=-6.33&tz=1.09&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-    allow="fullscreen; autoplay"
-  ></iframe>
   <div id="canvas-container"></div>
   <div id="center-dot"></div>
 
@@ -233,31 +219,406 @@
     const telegraphReadoutEl = document.getElementById('telegraph-readout');
     const telegraphStepsEl = document.getElementById('telegraph-steps');
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
-    renderer.domElement.style.position = 'fixed';
-    renderer.domElement.style.inset = '0';
-    renderer.domElement.style.zIndex = '2';
+    renderer.toneMappingExposure = 1.15;
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x88b9e8);
 
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
+    const hemiLight = new THREE.HemisphereLight(0xdbeeff, 0x2a5878, 1.5);
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.6);
-    dirLight.position.set(10, 20, 10);
+    const dirLight = new THREE.DirectionalLight(0xfff4dc, 2.2);
+    dirLight.position.set(45, 38, -60);
     scene.add(dirLight);
+
+    // 3Dモデルを一切使わない純粋GLSLシェーダー海のワールドマップ（大気・太陽・雲・海・水中）
+    const sunDirection = new THREE.Vector3(0.42, 0.34, -0.84).normalize();
+    const oceanWorldGroup = new THREE.Group();
+    oceanWorldGroup.name = 'shader_ocean_world';
+    scene.add(oceanWorldGroup);
+
+    const skyShaderUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: sunDirection.clone() },
+      uCameraPos: { value: new THREE.Vector3() }
+    };
+
+    const skyDomeGeo = new THREE.SphereGeometry(2800, 64, 40);
+    const skyDomeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: skyShaderUniforms,
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uCameraPos;
+        varying vec3 vWorldPos;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float noise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float amp = 0.5;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 5; i++) {
+            v += amp * noise2(p);
+            p = rot * p * 2.03 + vec2(17.1, 31.7);
+            amp *= 0.5;
+          }
+          return v;
+        }
+
+        vec3 computeSky(vec3 dir, vec3 sunDir) {
+          float y = max(dir.y, -0.15);
+          float horizon = pow(1.0 - clamp(y, 0.0, 1.0), 3.2);
+          vec3 zenithCol = vec3(0.11, 0.36, 0.76);
+          vec3 midSkyCol = vec3(0.36, 0.66, 0.95);
+          vec3 horizonCol = vec3(0.78, 0.90, 0.98);
+
+          vec3 sky = mix(zenithCol, midSkyCol, smoothstep(0.65, 0.05, max(y, 0.0)));
+          sky = mix(sky, horizonCol, horizon);
+
+          float sunAmt = max(dot(dir, sunDir), 0.0);
+          // Mie散乱のグローと太陽ディスク
+          sky += vec3(1.0, 0.88, 0.66) * pow(sunAmt, 8.0) * 0.28;
+          sky += vec3(1.0, 0.95, 0.84) * pow(sunAmt, 96.0) * 0.85;
+          float sunDisc = smoothstep(0.99935, 0.99975, dot(dir, sunDir));
+          sky += vec3(4.5, 4.1, 3.3) * sunDisc;
+          return sky;
+        }
+
+        void main() {
+          vec3 rayDir = normalize(vWorldPos - uCameraPos);
+          vec3 skyCol = computeSky(rayDir, uSunDir);
+
+          // 雲レイヤー（地平線より上の空へ投影）
+          if (rayDir.y > 0.02) {
+            float cloudAlt = 260.0;
+            float tCloud = cloudAlt / max(rayDir.y, 0.06);
+            vec2 cloudUV = (uCameraPos.xz + rayDir.xz * tCloud) * 0.0024;
+            cloudUV += vec2(uTime * 0.012, uTime * 0.006);
+
+            float nBase = fbm(cloudUV);
+            float nDetail = fbm(cloudUV * 2.7 - vec2(uTime * 0.018, 0.0));
+            float density = smoothstep(0.46, 0.78, nBase * 0.75 + nDetail * 0.25);
+
+            // 太陽方向へ少しオフセットしたサンプルで雲の陰影を算出
+            vec2 sunShift = uSunDir.xz * 0.08;
+            float sunLitSample = fbm(cloudUV + sunShift);
+            float shade = clamp(0.55 + (sunLitSample - nBase) * 2.4, 0.25, 1.15);
+
+            vec3 sunTint = mix(vec3(1.0, 0.86, 0.72), vec3(1.0, 0.98, 0.94), uSunDir.y);
+            vec3 cloudLight = sunTint * shade * 1.18;
+            vec3 cloudShadow = vec3(0.42, 0.56, 0.74);
+            vec3 cloudColor = mix(cloudShadow, cloudLight, clamp(shade * 0.85, 0.0, 1.0));
+
+            // 遠景地平線フェード
+            float distFade = exp(-tCloud * 0.00032) * smoothstep(0.02, 0.14, rayDir.y);
+            skyCol = mix(skyCol, cloudColor, density * distFade * 0.92);
+          }
+
+          // カメラが水中にある場合、水面上の空も水色吸収＆スネル窓風に減衰
+          if (uCameraPos.y < 0.0) {
+            float depth = -uCameraPos.y;
+            float absorb = exp(-depth * 0.14);
+            vec3 underWaterTint = vec3(0.03, 0.24, 0.36);
+            skyCol = mix(underWaterTint, skyCol * vec3(0.45, 0.82, 0.95), absorb);
+          }
+
+          gl_FragColor = vec4(skyCol, 1.0);
+        }
+      `
+    });
+    const skyDomeMesh = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+    skyDomeMesh.name = 'shader_sky_dome';
+    oceanWorldGroup.add(skyDomeMesh);
+
+    const seaShaderUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: sunDirection.clone() },
+      uCameraPos: { value: new THREE.Vector3() }
+    };
+
+    const seaPlaneGeo = new THREE.PlaneGeometry(5600, 5600, 220, 220);
+    seaPlaneGeo.rotateX(-Math.PI / 2);
+    const seaPlaneMat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      uniforms: seaShaderUniforms,
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        varying vec3 vWorldPos;
+        varying float vWaveHeight;
+
+        float gerstnerWave(vec2 pos, vec2 dir, float steepness, float wavelength, float speed, float time, inout vec3 tangent, inout vec3 binormal) {
+          float k = 6.2831853 / wavelength;
+          float c = sqrt(9.8 / k) * speed;
+          vec2 d = normalize(dir);
+          float f = k * (dot(d, pos) - c * time);
+          float a = steepness / k;
+
+          tangent += vec3(
+            -d.x * d.x * (steepness * sin(f)),
+            d.x * (steepness * cos(f)),
+            -d.x * d.y * (steepness * sin(f))
+          );
+          binormal += vec3(
+            -d.x * d.y * (steepness * sin(f)),
+            d.y * (steepness * cos(f)),
+            -d.y * d.y * (steepness * sin(f))
+          );
+          return a * sin(f);
+        }
+
+        void main() {
+          vec4 baseWorld = modelMatrix * vec4(position, 1.0);
+          vec2 p = baseWorld.xz;
+
+          vec3 tangent = vec3(1.0, 0.0, 0.0);
+          vec3 binormal = vec3(0.0, 0.0, 1.0);
+          float h = 0.0;
+
+          h += gerstnerWave(p, vec2(0.85, 0.52), 0.14, 38.0, 0.85, uTime, tangent, binormal);
+          h += gerstnerWave(p, vec2(-0.42, 0.90), 0.11, 21.0, 0.95, uTime, tangent, binormal);
+          h += gerstnerWave(p, vec2(0.25, -0.96), 0.08, 11.5, 1.05, uTime, tangent, binormal);
+          h += gerstnerWave(p, vec2(-0.78, -0.62), 0.06, 6.2, 1.15, uTime, tangent, binormal);
+
+          baseWorld.y += h;
+          vWorldPos = baseWorld.xyz;
+          vWaveHeight = h;
+          gl_Position = projectionMatrix * viewMatrix * baseWorld;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uCameraPos;
+        varying vec3 vWorldPos;
+        varying float vWaveHeight;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.5);
+          return fract(p.x * p.y);
+        }
+
+        float noise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          float a = hash21(i);
+          float b = hash21(i + vec2(1.0, 0.0));
+          float c = hash21(i + vec2(0.0, 1.0));
+          float d = hash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+        }
+
+        float seaFbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 5; i++) {
+            v += a * noise2(p);
+            p = r * p * 2.12;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        vec3 getSurfaceNormal(vec2 xz) {
+          float eps = 0.25;
+          vec2 uv1 = xz * 0.22 + vec2(uTime * 0.28, uTime * 0.17);
+          vec2 uv2 = xz * 0.85 - vec2(uTime * 0.21, -uTime * 0.31);
+          float hC = seaFbm(uv1) * 0.65 + seaFbm(uv2) * 0.35;
+          float hX = seaFbm(uv1 + vec2(eps * 0.22, 0.0)) * 0.65 + seaFbm(uv2 + vec2(eps * 0.85, 0.0)) * 0.35;
+          float hZ = seaFbm(uv1 + vec2(0.0, eps * 0.22)) * 0.65 + seaFbm(uv2 + vec2(0.0, eps * 0.85)) * 0.35;
+
+          float dist = length(xz - uCameraPos.xz);
+          float detailFade = exp(-dist * 0.0022);
+          vec3 n = normalize(vec3((hC - hX) * 2.6 * detailFade, 1.0, (hC - hZ) * 2.6 * detailFade));
+          return n;
+        }
+
+        float causticPattern(vec2 uv, float t) {
+          vec2 p1 = uv * 1.35 + vec2(t * 0.35, -t * 0.28);
+          vec2 p2 = uv * 1.85 - vec2(t * 0.24, t * 0.41);
+          float c1 = abs(sin(p1.x + sin(p1.y * 1.4 + t)) + cos(p1.y + cos(p1.x * 1.3 - t)));
+          float c2 = abs(sin(p2.x * 1.2 - t * 0.7) + cos(p2.y * 1.5 + t * 0.6));
+          float c = pow(clamp(1.0 - min(c1, c2) * 0.55, 0.0, 1.0), 4.0);
+          return c;
+        }
+
+        void main() {
+          vec3 toCam = uCameraPos - vWorldPos;
+          float dist = length(toCam);
+          vec3 viewDir = toCam / max(dist, 0.0001);
+          vec3 N = getSurfaceNormal(vWorldPos.xz);
+
+          bool camUnderwater = uCameraPos.y < vWorldPos.y;
+          vec3 finalColor = vec3(0.0);
+
+          if (!camUnderwater) {
+            // 水上からの海面描画（反射＋屈折＋波頭散乱＋太陽スペキュラ＋波紋コースティクス）
+            vec3 reflDir = reflect(-viewDir, N);
+            reflDir.y = abs(reflDir.y);
+            float skyGrad = clamp(reflDir.y, 0.0, 1.0);
+            vec3 envRefl = mix(vec3(0.66, 0.85, 0.97), vec3(0.14, 0.42, 0.82), pow(skyGrad, 0.65));
+
+            float sunReflAmt = max(dot(reflDir, uSunDir), 0.0);
+            envRefl += vec3(1.0, 0.92, 0.74) * pow(sunReflAmt, 24.0) * 0.45;
+            envRefl += vec3(3.8, 3.5, 2.9) * pow(sunReflAmt, 260.0);
+
+            float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(viewDir, N), 0.0), 5.0);
+
+            vec3 deepWater = vec3(0.015, 0.14, 0.26);
+            vec3 shallowScatter = vec3(0.04, 0.36, 0.48);
+            float crestFactor = clamp(vWaveHeight * 0.9 + 0.35, 0.0, 1.0);
+            vec3 waterBody = mix(deepWater, shallowScatter, crestFactor);
+
+            float caustics = causticPattern(vWorldPos.xz * 0.18, uTime) * exp(-dist * 0.0045);
+            waterBody += vec3(0.18, 0.46, 0.54) * caustics * max(uSunDir.y, 0.15);
+
+            vec3 H = normalize(uSunDir + viewDir);
+            float spec = pow(max(dot(N, H), 0.0), 180.0) * 2.6;
+            float broadSpec = pow(max(dot(N, H), 0.0), 22.0) * 0.22;
+
+            float foamNoise = seaFbm(vWorldPos.xz * 0.65 + vec2(uTime * 0.15, -uTime * 0.12));
+            float foamMask = smoothstep(0.68, 0.86, foamNoise + max(vWaveHeight - 0.18, 0.0) * 0.9) * exp(-dist * 0.0025);
+
+            finalColor = mix(waterBody, envRefl, clamp(fresnel * 1.08, 0.0, 0.96));
+            finalColor += vec3(1.0, 0.95, 0.84) * (spec + broadSpec);
+            finalColor = mix(finalColor, vec3(0.92, 0.97, 1.0), foamMask * 0.72);
+
+            float fogFactor = 1.0 - exp(-pow(dist * 0.00042, 1.5));
+            vec3 horizonFog = vec3(0.72, 0.86, 0.96);
+            finalColor = mix(finalColor, horizonFog, clamp(fogFactor, 0.0, 1.0));
+          } else {
+            // 水中から見上げる水面シェーダー（スネルの窓・太陽光の透過・コースティクス）
+            vec3 upN = -N;
+            float cosTheta = max(dot(viewDir, upN), 0.0);
+            float snell = smoothstep(0.45, 0.82, cosTheta);
+            float sunUp = max(dot(-viewDir, uSunDir), 0.0);
+            float caustics = causticPattern(vWorldPos.xz * 0.22, uTime);
+
+            vec3 underSurface = vec3(0.06, 0.38, 0.52);
+            vec3 sunWindow = vec3(0.55, 0.92, 1.0) * (0.55 + snell * 0.85) + vec3(1.0, 0.95, 0.8) * pow(sunUp, 14.0) * 1.4;
+            finalColor = mix(underSurface, sunWindow, clamp(snell * 0.85 + caustics * 0.35, 0.0, 1.0));
+
+            float depth = max(vWorldPos.y - uCameraPos.y, 0.0);
+            float waterFog = 1.0 - exp(-depth * 0.09 - dist * 0.012);
+            vec3 deepFogCol = vec3(0.02, 0.18, 0.30);
+            finalColor = mix(finalColor, deepFogCol, clamp(waterFog, 0.0, 1.0));
+          }
+
+          gl_FragColor = vec4(finalColor, 1.0);
+        }
+      `
+    });
+    const seaPlaneMesh = new THREE.Mesh(seaPlaneGeo, seaPlaneMat);
+    seaPlaneMesh.name = 'shader_sea_surface';
+    seaPlaneMesh.position.y = 0;
+    oceanWorldGroup.add(seaPlaneMesh);
+
+    const underwaterVolumeUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: sunDirection.clone() },
+      uCameraPos: { value: new THREE.Vector3() }
+    };
+
+    const underwaterDomeGeo = new THREE.SphereGeometry(2600, 48, 32);
+    const underwaterDomeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      transparent: true,
+      uniforms: underwaterVolumeUniforms,
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform vec3 uCameraPos;
+        varying vec3 vWorldPos;
+
+        void main() {
+          if (uCameraPos.y >= 0.0) {
+            discard;
+          }
+          vec3 dir = normalize(vWorldPos - uCameraPos);
+          float depth = max(-uCameraPos.y, 0.0);
+
+          float shaftWave = sin(dir.x * 18.0 + uTime * 1.4) * cos(dir.z * 16.0 - uTime * 1.1);
+          float sunRay = pow(max(dot(dir, normalize(vec3(uSunDir.x, max(uSunDir.y, 0.25), uSunDir.z))), 0.0), 6.0);
+          float rays = clamp(shaftWave * 0.25 + 0.5, 0.0, 1.0) * sunRay * exp(-depth * 0.06);
+
+          vec3 shallowCol = vec3(0.05, 0.34, 0.48);
+          vec3 abyssCol = vec3(0.01, 0.09, 0.18);
+          float abyssMix = 1.0 - exp(-depth * 0.08 - max(-dir.y, 0.0) * 1.6);
+
+          vec3 col = mix(shallowCol, abyssCol, clamp(abyssMix, 0.0, 1.0));
+          col += vec3(0.25, 0.68, 0.82) * rays * 0.65;
+
+          gl_FragColor = vec4(col, 0.92);
+        }
+      `
+    });
+    const underwaterDomeMesh = new THREE.Mesh(underwaterDomeGeo, underwaterDomeMat);
+    underwaterDomeMesh.name = 'shader_underwater_volume';
+    oceanWorldGroup.add(underwaterDomeMesh);
+
+    function updateShaderOceanWorld(nowSec, cam) {
+      skyShaderUniforms.uTime.value = nowSec;
+      skyShaderUniforms.uCameraPos.value.copy(cam.position);
+      skyDomeMesh.position.copy(cam.position);
+
+      seaShaderUniforms.uTime.value = nowSec;
+      seaShaderUniforms.uCameraPos.value.copy(cam.position);
+      seaPlaneMesh.position.x = cam.position.x;
+      seaPlaneMesh.position.z = cam.position.z;
+
+      underwaterVolumeUniforms.uTime.value = nowSec;
+      underwaterVolumeUniforms.uCameraPos.value.copy(cam.position);
+      underwaterDomeMesh.position.copy(cam.position);
+    }
 
     const fallbackCamera = new THREE.PerspectiveCamera(
       70,
       window.innerWidth / window.innerHeight,
       0.05,
-      1000
+      5000
     );
     fallbackCamera.name = 'fallback_camera';
     fallbackCamera.position.set(0, FLOOR_LASER_LENGTH, 3);
@@ -956,6 +1317,8 @@
           lastGroundY = groundY;
         }
       }
+
+      updateShaderOceanWorld(nowSec, activeCamera);
     }
 
     window.addEventListener('resize', () => {
