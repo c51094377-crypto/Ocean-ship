@@ -199,6 +199,7 @@
   <script type="module">
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { CSS3DObject, CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 
     const FLOOR_LASER_LENGTH = 1.475; // 地面判定レーザー（カメラY基準で Y - 1.475）
     const WALL_LASER_LENGTH = 1.0;    // 壁判定レーザーの長さ（約1.0）
@@ -213,62 +214,8 @@
     // 目線高さ(0)から腰・膝付近までの壁判定オフセット
     const WALL_HEIGHT_OFFSETS = [0, -0.35, -0.7, -1.0];
 
-    // ワールドURLパラメータ
     const OCEAN_WORLD_URL =
       'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.50&rays=0.85&wake=1.25&wkeep=1.00&cx=68.07&cy=31.79&cz=69.21&tx=0.57&ty=-6.33&tz=1.09&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
-
-    function parseOceanWorldParams(urlStr) {
-      const defaults = {
-        mode: 'world',
-        q: 'Auto',
-        time: 16.20,
-        az: 215,
-        mphase: 0.88,
-        stars: 1.15,
-        vol: 0.70,
-        atmo: 1.00,
-        cloud: 0.44,
-        cdens: 1.25,
-        cspeed: 1.0,
-        wind: 1.15,
-        wdir: 35,
-        wave: 1.00,
-        chop: 1.40,
-        foam: 1.20,
-        clarity: 0.50,
-        rays: 0.85,
-        wake: 1.25,
-        wkeep: 1.00,
-        cx: 68.07,
-        cy: 31.79,
-        cz: 69.21,
-        tx: 0.57,
-        ty: -6.33,
-        tz: 1.09,
-        dpr: 1.50,
-        tm: 'aces',
-        exp: 1.05,
-        fov: 55.0,
-        pano: 3
-      };
-      try {
-        const hashIdx = urlStr.indexOf('#');
-        const rawHash = hashIdx >= 0 ? urlStr.slice(hashIdx + 1) : '';
-        const params = new URLSearchParams(rawHash);
-        const out = { ...defaults };
-        for (const [k, v] of params.entries()) {
-          if (k in defaults) {
-            const num = Number(v);
-            out[k] = Number.isFinite(num) && v.trim() !== '' ? num : v;
-          }
-        }
-        return out;
-      } catch (_) {
-        return defaults;
-      }
-    }
-
-    const worldCfg = parseOceanWorldParams(OCEAN_WORLD_URL);
 
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('glb-input');
@@ -276,303 +223,62 @@
     const telegraphReadoutEl = document.getElementById('telegraph-readout');
     const telegraphStepsEl = document.getElementById('telegraph-steps');
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, Number(worldCfg.dpr) || 2));
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = Number(worldCfg.exp) || 1.05;
+    renderer.toneMappingExposure = 1.05;
+    renderer.domElement.style.position = 'fixed';
+    renderer.domElement.style.inset = '0';
+    renderer.domElement.style.zIndex = '2';
+    renderer.domElement.style.pointerEvents = 'none';
     container.appendChild(renderer.domElement);
 
+    const css3dRenderer = new CSS3DRenderer();
+    css3dRenderer.setSize(window.innerWidth, window.innerHeight);
+    css3dRenderer.domElement.style.position = 'fixed';
+    css3dRenderer.domElement.style.inset = '0';
+    css3dRenderer.domElement.style.zIndex = '1';
+    css3dRenderer.domElement.style.pointerEvents = 'none';
+    container.appendChild(css3dRenderer.domElement);
+
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x5a7896);
-    scene.fog = new THREE.FogExp2(0x7c8f9e, 0.00045 * (Number(worldCfg.atmo) || 1.0));
 
-    // 大気・夕方の太陽方位角（az=215, time=16.20）と照明
-    const azRad = THREE.MathUtils.degToRad(Number(worldCfg.az) || 215);
-    const timeVal = Number(worldCfg.time) || 16.2;
-    const sunElev = THREE.MathUtils.clamp(Math.sin(((timeVal - 6) / 12) * Math.PI), 0.12, 0.95);
-    const sunDir = new THREE.Vector3(
-      Math.cos(sunElev) * Math.sin(azRad),
-      Math.sin(sunElev),
-      Math.cos(sunElev) * Math.cos(azRad)
-    ).normalize();
+    // URLからそのまま動くフィールドマップ描画エンジンをワールドフィールドとしてシーン配置
+    const worldIframe = document.createElement('iframe');
+    worldIframe.src = OCEAN_WORLD_URL;
+    worldIframe.style.width = '1920px';
+    worldIframe.style.height = '1080px';
+    worldIframe.style.border = '0';
+    worldIframe.style.pointerEvents = 'none';
+    worldIframe.allow = 'fullscreen; autoplay';
 
-    const hemiLight = new THREE.HemisphereLight(0x9ec5e8, 0x2b3e4c, 1.45);
+    const worldFieldObject = new CSS3DObject(worldIframe);
+    worldFieldObject.name = 'OceanWorldField';
+    worldFieldObject.position.set(0, -1.475, -180);
+    worldFieldObject.scale.set(0.35, 0.35, 0.35);
+    scene.add(worldFieldObject);
+
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(0xffcf96, 2.2);
-    dirLight.position.copy(sunDir).multiplyScalar(120);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.6);
+    dirLight.position.set(10, 20, 10);
     scene.add(dirLight);
-
-    const fillLight = new THREE.DirectionalLight(0x6d98c4, 0.85);
-    fillLight.position.set(-40, 35, -50);
-    scene.add(fillLight);
-
-    // ワールドフィールド（空ドーム + 雲・大気 + 波・うねり・泡・航跡を持つ海面フィールド）
-    const worldFieldGroup = new THREE.Group();
-    worldFieldGroup.name = 'OceanWorldField';
-    scene.add(worldFieldGroup);
-
-    const skyUniforms = {
-      uSunDir: { value: sunDir.clone() },
-      uTime: { value: 0 },
-      uCloud: { value: Number(worldCfg.cloud) || 0.44 },
-      uCloudDensity: { value: Number(worldCfg.cdens) || 1.25 },
-      uCloudSpeed: { value: Number(worldCfg.cspeed) || 1.0 },
-      uAtmo: { value: Number(worldCfg.atmo) || 1.0 },
-      uStars: { value: Number(worldCfg.stars) || 1.15 }
-    };
-
-    const skyMat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: skyUniforms,
-      vertexShader: `
-        varying vec3 vWorldDir;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldDir = normalize(wp.xyz);
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uSunDir;
-        uniform float uTime;
-        uniform float uCloud;
-        uniform float uCloudDensity;
-        uniform float uCloudSpeed;
-        uniform float uAtmo;
-        uniform float uStars;
-        varying vec3 vWorldDir;
-
-        float hash21(vec2 p) {
-          p = fract(p * vec2(123.34, 456.21));
-          p += dot(p, p + 45.32);
-          return fract(p.x * p.y);
-        }
-
-        float noise2(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          float a = hash21(i);
-          float b = hash21(i + vec2(1.0, 0.0));
-          float c = hash21(i + vec2(0.0, 1.0));
-          float d = hash21(i + vec2(1.0, 1.0));
-          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-        }
-
-        float fbm(vec2 p) {
-          float v = 0.0;
-          float amp = 0.5;
-          for (int i = 0; i < 4; i++) {
-            v += amp * noise2(p);
-            p *= 2.04;
-            amp *= 0.5;
-          }
-          return v;
-        }
-
-        void main() {
-          vec3 d = normalize(vWorldDir);
-          float h = clamp(d.y, 0.0, 1.0);
-          vec3 zenithCol = vec3(0.16, 0.34, 0.58);
-          vec3 midSkyCol = vec3(0.42, 0.58, 0.76);
-          vec3 horizonCol = vec3(0.86, 0.67, 0.52);
-
-          vec3 col = mix(horizonCol, midSkyCol, smoothstep(0.0, 0.28, h));
-          col = mix(col, zenithCol, smoothstep(0.22, 0.85, h));
-
-          float sunAmt = max(dot(d, normalize(uSunDir)), 0.0);
-          col += vec3(1.0, 0.68, 0.38) * pow(sunAmt, 10.0) * 0.45 * uAtmo;
-          col += vec3(1.0, 0.92, 0.78) * smoothstep(0.996, 0.9995, sunAmt) * 1.4;
-
-          if (d.y > 0.02) {
-            vec2 uv = d.xz / (d.y + 0.18);
-            float t = uTime * 0.03 * uCloudSpeed;
-            float n = fbm(uv * 1.35 + vec2(t, t * 0.6));
-            float cloudMask = smoothstep(1.0 - clamp(uCloud * uCloudDensity, 0.05, 0.95), 0.88, n) * smoothstep(0.02, 0.25, d.y);
-            vec3 cloudLight = mix(vec3(0.95, 0.78, 0.62), vec3(1.0, 0.97, 0.93), pow(sunAmt, 2.0));
-            vec3 cloudDark = vec3(0.32, 0.39, 0.48);
-            vec3 cCol = mix(cloudDark, cloudLight, clamp(n * 1.2, 0.0, 1.0));
-            col = mix(col, cCol, clamp(cloudMask * 0.82, 0.0, 0.9));
-          }
-
-          if (d.y < 0.0) {
-            col = mix(horizonCol * 0.85, vec3(0.05, 0.14, 0.22), clamp(-d.y * 6.0, 0.0, 1.0));
-          }
-
-          float starField = step(0.9985, hash21(floor(d.xz * 260.0))) * smoothstep(0.25, 0.9, h) * (1.0 - smoothstep(0.0, 0.35, sunAmt));
-          col += vec3(0.85, 0.9, 1.0) * starField * clamp(uStars * 0.35, 0.0, 0.5);
-
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `
-    });
-
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1800, 48, 32), skyMat);
-    skyDome.name = 'OceanWorldSkyDome';
-    worldFieldGroup.add(skyDome);
-
-    // フィールド海面メッシュ（波・うねり・泡・航跡を頂点＆フラグメントで表現し、当たり判定メッシュとしても利用）
-    const SEA_LEVEL = 0.0;
-    const OCEAN_SIZE = 2400;
-    const OCEAN_SEGMENTS = 192;
-    const windRad = THREE.MathUtils.degToRad(Number(worldCfg.wdir) || 35);
-    const windDir = new THREE.Vector2(Math.cos(windRad), Math.sin(windRad)).normalize();
-
-    const oceanUniforms = {
-      uTime: { value: 0 },
-      uSunDir: { value: sunDir.clone() },
-      uWindDir: { value: windDir.clone() },
-      uWind: { value: Number(worldCfg.wind) || 1.15 },
-      uWave: { value: Number(worldCfg.wave) || 1.0 },
-      uChop: { value: Number(worldCfg.chop) || 1.4 },
-      uFoam: { value: Number(worldCfg.foam) || 1.2 },
-      uClarity: { value: Number(worldCfg.clarity) || 0.5 },
-      uRays: { value: Number(worldCfg.rays) || 0.85 },
-      uWake: { value: Number(worldCfg.wake) || 1.25 },
-      uWakeKeep: { value: Number(worldCfg.wkeep) || 1.0 },
-      uBoatPos: { value: new THREE.Vector3(0, 0, 0) }
-    };
-
-    const oceanGeo = new THREE.PlaneGeometry(OCEAN_SIZE, OCEAN_SIZE, OCEAN_SEGMENTS, OCEAN_SEGMENTS);
-    oceanGeo.rotateX(-Math.PI / 2);
-
-    const oceanMat = new THREE.ShaderMaterial({
-      uniforms: oceanUniforms,
-      vertexShader: `
-        uniform float uTime;
-        uniform vec2 uWindDir;
-        uniform float uWind;
-        uniform float uWave;
-        uniform float uChop;
-        uniform float uWake;
-        uniform vec3 uBoatPos;
-
-        varying vec3 vWorldPos;
-        varying float vWaveCrest;
-        varying float vWakeAmt;
-
-        float evalWaveHeight(vec2 xz, float t, out float crest, out float wake) {
-          float ampBase = 0.42 * uWave * (0.65 + 0.35 * uWind);
-          float d1 = dot(xz, uWindDir);
-          vec2 perp = vec2(-uWindDir.y, uWindDir.x);
-          float d2 = dot(xz, perp);
-
-          float w1 = sin(d1 * 0.14 + t * 1.45) * ampBase;
-          float w2 = sin(d1 * 0.31 + d2 * 0.22 - t * 2.1) * ampBase * 0.48 * uChop;
-          float w3 = cos(d2 * 0.55 - d1 * 0.27 + t * 2.8) * ampBase * 0.24 * uChop;
-
-          vec2 rel = xz - uBoatPos.xz;
-          float dist = length(rel);
-          float wakeFactor = exp(-dist * 0.045) * sin(dist * 1.2 - t * 6.0) * 0.16 * uWake;
-
-          float h = w1 + w2 + w3 + wakeFactor;
-          crest = clamp((h / max(ampBase * 1.4, 0.05)) * 0.5 + 0.5, 0.0, 1.0);
-          wake = clamp(exp(-dist * 0.06) * uWake * 0.5, 0.0, 1.0);
-          return h;
-        }
-
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          float crest = 0.0;
-          float wake = 0.0;
-          wp.y += evalWaveHeight(wp.xz, uTime, crest, wake);
-
-          vWorldPos = wp.xyz;
-          vWaveCrest = crest;
-          vWakeAmt = wake;
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        uniform vec3 uSunDir;
-        uniform float uFoam;
-        uniform float uClarity;
-        uniform float uRays;
-        uniform float uWakeKeep;
-
-        varying vec3 vWorldPos;
-        varying float vWaveCrest;
-        varying float vWakeAmt;
-
-        float hash21(vec2 p) {
-          p = fract(p * vec2(127.1, 311.7));
-          p += dot(p, p + 34.5);
-          return fract(p.x * p.y);
-        }
-
-        float noise2(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
-            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
-            f.y
-          );
-        }
-
-        void main() {
-          vec3 dx = dFdx(vWorldPos);
-          vec3 dy = dFdy(vWorldPos);
-          vec3 n = normalize(cross(dy, dx));
-
-          vec3 viewDir = normalize(cameraPosition - vWorldPos);
-          vec3 lDir = normalize(uSunDir);
-
-          float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 4.0);
-          vec3 deepWater = vec3(0.03, 0.13, 0.22);
-          vec3 shallowWater = vec3(0.07, 0.28, 0.38);
-          vec3 waterCol = mix(deepWater, shallowWater, clamp(uClarity * 0.75 + vWaveCrest * 0.25, 0.0, 1.0));
-
-          float diff = max(dot(n, lDir), 0.0);
-          waterCol *= (0.45 + 0.65 * diff);
-
-          vec3 reflDir = reflect(-viewDir, n);
-          float skyReflH = clamp(reflDir.y, 0.0, 1.0);
-          vec3 skyReflCol = mix(vec3(0.84, 0.65, 0.50), vec3(0.24, 0.45, 0.70), skyReflH);
-          waterCol = mix(waterCol, skyReflCol, clamp(fresnel * 0.78 + 0.08, 0.0, 0.9));
-
-          vec3 halfVec = normalize(lDir + viewDir);
-          float spec = pow(max(dot(n, halfVec), 0.0), 180.0);
-          waterCol += vec3(1.0, 0.85, 0.62) * spec * 1.4 * uRays;
-
-          float foamNoise = noise2(vWorldPos.xz * 0.45 + vec2(uTime * 0.35, -uTime * 0.25));
-          float crestFoam = smoothstep(0.66, 0.92, vWaveCrest * (0.7 + 0.55 * foamNoise)) * clamp(uFoam * 0.65, 0.0, 1.0);
-          float wakeFoam = smoothstep(0.25, 0.85, vWakeAmt * (0.5 + 0.8 * foamNoise) * clamp(uWakeKeep, 0.2, 2.0));
-          float totalFoam = clamp(crestFoam + wakeFoam * 0.65, 0.0, 0.92);
-          waterCol = mix(waterCol, vec3(0.92, 0.95, 0.97), totalFoam);
-
-          float dist = length(vWorldPos - cameraPosition);
-          float fogFactor = 1.0 - exp(-dist * 0.00045);
-          waterCol = mix(waterCol, vec3(0.76, 0.68, 0.60), clamp(fogFactor, 0.0, 0.85));
-
-          gl_FragColor = vec4(waterCol, 1.0);
-        }
-      `
-    });
-
-    const oceanFieldMesh = new THREE.Mesh(oceanGeo, oceanMat);
-    oceanFieldMesh.name = 'OceanWorldFieldMesh';
-    oceanFieldMesh.position.y = SEA_LEVEL;
-    worldFieldGroup.add(oceanFieldMesh);
 
     const fallbackCamera = new THREE.PerspectiveCamera(
       70,
       window.innerWidth / window.innerHeight,
       0.05,
-      3000
+      1000
     );
     fallbackCamera.name = 'fallback_camera';
     fallbackCamera.position.set(0, FLOOR_LASER_LENGTH, 3);
 
     let activeCamera = fallbackCamera;
     let currentModel = null;
-    let collisionMeshes = [oceanFieldMesh];
+    let collisionMeshes = [];
 
     // 1/2キーで切り替える対象オブジェクトと回転状態
     let activePartMode = 1;
@@ -717,14 +423,6 @@
       return meshes;
     }
 
-    function refreshCollisionMeshes() {
-      const list = [oceanFieldMesh];
-      if (currentModel) {
-        list.push(...collectMeshes(currentModel));
-      }
-      collisionMeshes = list;
-    }
-
     function findObjectByName(root, targetName, preferGroup = false) {
       if (!root) return null;
       let groupMatch = null;
@@ -767,7 +465,6 @@
             pilotBoatMeshes.push(child);
           }
         });
-        pilotBoatGroup.getWorldPosition(oceanUniforms.uBoatPos.value);
       }
       renderTelegraphUI();
     }
@@ -981,7 +678,7 @@
         lightsMode5Enabled = false;
         updateLightPositionsAndVisibility(performance.now() / 1000);
 
-        refreshCollisionMeshes();
+        collisionMeshes = collectMeshes(currentModel);
 
         const { camera: targetCam, foundNames } = findTargetCamera(gltf, 'camera');
         const namesText = foundNames.length > 0 ? foundNames.join(', ') : 'なし';
@@ -1085,14 +782,13 @@
       isDragging = false;
     });
 
-    renderer.domElement.addEventListener('pointerdown', (e) => {
+    window.addEventListener('pointerdown', (e) => {
       isDragging = true;
       lastPointerX = e.clientX;
       lastPointerY = e.clientY;
-      renderer.domElement.setPointerCapture(e.pointerId);
     });
 
-    renderer.domElement.addEventListener('pointermove', (e) => {
+    window.addEventListener('pointermove', (e) => {
       if (!isDragging) return;
       const dx = e.clientX - lastPointerX;
       const dy = e.clientY - lastPointerY;
@@ -1105,16 +801,13 @@
       applyCameraRotation();
     });
 
-    function endDrag(e) {
+    function endDrag() {
       if (!isDragging) return;
       isDragging = false;
-      if (e && renderer.domElement.hasPointerCapture(e.pointerId)) {
-        renderer.domElement.releasePointerCapture(e.pointerId);
-      }
     }
 
-    renderer.domElement.addEventListener('pointerup', endDrag);
-    renderer.domElement.addEventListener('pointercancel', endDrag);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
 
     function rayHitsWall(origin, dir, maxDist) {
       wallRaycaster.set(origin, dir);
@@ -1197,27 +890,10 @@
       return true;
     }
 
-    function updateOceanWorldField(dt, nowSec) {
-      skyUniforms.uTime.value = nowSec;
-      oceanUniforms.uTime.value = nowSec;
-
-      // カメラ周辺に海面・空ドームの中心を追従させ、広いフィールドを途切れなく表示
-      skyDome.position.set(activeCamera.position.x, 0, activeCamera.position.z);
-      oceanFieldMesh.position.set(activeCamera.position.x, SEA_LEVEL, activeCamera.position.z);
-      oceanFieldMesh.updateMatrixWorld(true);
-
-      if (pilotBoatGroup) {
-        pilotBoatGroup.getWorldPosition(oceanUniforms.uBoatPos.value);
-      } else {
-        oceanUniforms.uBoatPos.value.set(activeCamera.position.x, SEA_LEVEL, activeCamera.position.z);
-      }
-    }
-
     function updatePhysicsAndMovement(dt, nowSec) {
       applyPartRotations(dt);
       applySteeringWheelRotation(dt);
       updateLightPositionsAndVisibility(nowSec);
-      updateOceanWorldField(dt, nowSec);
 
       activeCamera.getWorldDirection(forwardVec);
       forwardVec.y = 0;
@@ -1294,6 +970,7 @@
 
     window.addEventListener('resize', () => {
       renderer.setSize(window.innerWidth, window.innerHeight);
+      css3dRenderer.setSize(window.innerWidth, window.innerHeight);
       updateAspect(activeCamera);
     });
 
@@ -1305,6 +982,7 @@
 
       updatePhysicsAndMovement(dt, now / 1000);
       renderer.render(scene, activeCamera);
+      css3dRenderer.render(scene, activeCamera);
     }
 
     requestAnimationFrame(animate);
