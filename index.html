@@ -101,7 +101,7 @@
         <input id="glb-input" type="file" accept=".glb,model/gltf-binary" />
       </div>
       <div id="status">GLBファイルを選択してください。</div>
-      <div class="hint">移動: WASD / 矢印キー ｜ ジャンプ: Space(高さ約1.0) ｜ 視点: 指ドラッグ ｜ 1/2: モード切替(Q/E: L2旋回, R/F: L3/L4回転) ｜ 3/4: ライト切替</div>
+      <div class="hint">移動: WASD / 矢印キー ｜ ジャンプ: Space(高さ約1.0) ｜ 視点: 指ドラッグ ｜ 1/2: モード切替(Q/E: L2旋回, R/F: L3/L4回転) ｜ 3/4: ライト切替 ｜ 5: 青色灯点滅</div>
     </div>
   </div>
 
@@ -167,7 +167,7 @@
     const L2_TURN_SPEED = 0.8;    // rad/s（少しゆっくり調整）
     const RF_ROT_SPEED = 45.0;    // deg/s（少しゆっくり調整）
 
-    // 3/4キーで切り替えるライト管理
+    // 3/4/5キーで切り替えるライト管理
     const LIGHT_NAMES_3 = [
       'empty_406', 'empty_426', 'empty_411', 'empty_416', 'empty_421',
       'empty_453', 'empty_448', 'empty_443', 'empty_463', 'empty_458'
@@ -176,14 +176,19 @@
       'empty_420', 'empty_415', 'empty_410', 'empty_405', 'empty_425',
       'empty_452', 'empty_447', 'empty_442', 'empty_462', 'empty_457'
     ];
+    const LIGHT_NAMES_5 = ['empty_394', 'empty_391', 'Box2'];
     let lightsMode3Enabled = false;
     let lightsMode4Enabled = false;
+    let lightsMode5Enabled = false;
     let lightBindings3 = [];
     let lightBindings4 = [];
+    let lightBindings5 = [];
     const lightGroup3 = new THREE.Group();
     const lightGroup4 = new THREE.Group();
+    const lightGroup5 = new THREE.Group();
     scene.add(lightGroup3);
     scene.add(lightGroup4);
+    scene.add(lightGroup5);
     const tempWorldPos = new THREE.Vector3();
 
     const euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -287,7 +292,7 @@
       return bindings;
     }
 
-    function updateLightPositionsAndVisibility() {
+    function updateLightPositionsAndVisibility(nowSec = 0) {
       for (const item of lightBindings3) {
         item.light.visible = lightsMode3Enabled;
         if (lightsMode3Enabled && item.source) {
@@ -298,6 +303,16 @@
       for (const item of lightBindings4) {
         item.light.visible = lightsMode4Enabled;
         if (lightsMode4Enabled && item.source) {
+          item.source.getWorldPosition(tempWorldPos);
+          item.light.position.copy(tempWorldPos);
+        }
+      }
+      const strobeOn = Math.floor(nowSec * 28) % 2 === 0;
+      for (let i = 0; i < lightBindings5.length; i++) {
+        const item = lightBindings5[i];
+        const phaseOn = ((Math.floor(nowSec * 32) + i) % 2) === 0 && strobeOn;
+        item.light.visible = lightsMode5Enabled && phaseOn;
+        if (lightsMode5Enabled && item.source) {
           item.source.getWorldPosition(tempWorldPos);
           item.light.position.copy(tempWorldPos);
         }
@@ -416,9 +431,11 @@
 
         lightBindings3 = setupLightsFromNames(currentModel, LIGHT_NAMES_3, lightGroup3, 0xfff3c4, 8, 25, false);
         lightBindings4 = setupLightsFromNames(currentModel, LIGHT_NAMES_4, lightGroup4, 0xff1e1e, 10, 25, true);
+        lightBindings5 = setupLightsFromNames(currentModel, LIGHT_NAMES_5, lightGroup5, 0x1e78ff, 14, 28, false);
         lightsMode3Enabled = false;
         lightsMode4Enabled = false;
-        updateLightPositionsAndVisibility();
+        lightsMode5Enabled = false;
+        updateLightPositionsAndVisibility(performance.now() / 1000);
 
         collisionMeshes = collectMeshes(currentModel);
 
@@ -480,10 +497,13 @@
         activePartMode = 2;
       } else if ((e.code === 'Digit3' || e.code === 'Numpad3') && !e.repeat) {
         lightsMode3Enabled = !lightsMode3Enabled;
-        updateLightPositionsAndVisibility();
+        updateLightPositionsAndVisibility(performance.now() / 1000);
       } else if ((e.code === 'Digit4' || e.code === 'Numpad4') && !e.repeat) {
         lightsMode4Enabled = !lightsMode4Enabled;
-        updateLightPositionsAndVisibility();
+        updateLightPositionsAndVisibility(performance.now() / 1000);
+      } else if ((e.code === 'Digit5' || e.code === 'Numpad5') && !e.repeat) {
+        lightsMode5Enabled = !lightsMode5Enabled;
+        updateLightPositionsAndVisibility(performance.now() / 1000);
       }
       if (e.code === 'Space') {
         e.preventDefault();
@@ -614,9 +634,9 @@
       return true;
     }
 
-    function updatePhysicsAndMovement(dt) {
+    function updatePhysicsAndMovement(dt, nowSec) {
       applyPartRotations(dt);
-      updateLightPositionsAndVisibility();
+      updateLightPositionsAndVisibility(nowSec);
 
       activeCamera.getWorldDirection(forwardVec);
       forwardVec.y = 0;
@@ -674,7 +694,7 @@
       const dt = Math.min((now - prevTime) / 1000, 0.05);
       prevTime = now;
 
-      updatePhysicsAndMovement(dt);
+      updatePhysicsAndMovement(dt, now / 1000);
       renderer.render(scene, activeCamera);
     }
 
