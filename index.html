@@ -165,181 +165,146 @@
       });
     })();
 
-    // GLB内の「人」という名前のPerspectiveCameraへ自動切替し、首を回すように一人称視点操作する（CキーでURL側カメラと切替）
-    (function switchToPersonCameraAndHeadLook() {
-      let usePersonCamera = true;
-      let worldCamera = null;
-      let activePersonCam = null;
+    // GLB内の「カメラ」という名前のPerspectiveCameraへCキーで切り替え＆首を回す視点操作
+    (function initGlbCameraToggleAndHeadLook() {
+      let useGlbCamera = false;
+      let glbCamera = null;
+      let baseQuat = null;
       let yaw = 0;
       let pitch = 0;
       let isDragging = false;
       let lastX = 0;
       let lastY = 0;
-      let hookedRender = false;
-      let boundDoc = null;
-      let boundParentKey = false;
 
-      function toggleCameraMode() {
-        usePersonCamera = !usePersonCamera;
-        isDragging = false;
+      function findNamedGlbCamera() {
         try {
           const win = mapFrame.contentWindow;
-          if (!win) return;
-          if (!usePersonCamera && worldCamera) {
-            win.camera = worldCamera;
-            if (win.controls) {
-              win.controls.object = worldCamera;
-              win.controls.enabled = true;
+          const scene = win && (win.scene || win.__THREE_SCENE__);
+          if (!scene) return null;
+
+          let found = null;
+          scene.traverse((obj) => {
+            if (!found && obj && obj.isPerspectiveCamera && obj.name === 'カメラ') {
+              found = obj;
             }
-          } else if (usePersonCamera && activePersonCam) {
-            win.camera = activePersonCam;
-            if (win.controls) {
-              win.controls.enabled = false;
-            }
-          }
-        } catch (e) {}
+          });
+          return found;
+        } catch (e) {
+          return null;
+        }
       }
 
-      function onKeyDown(e) {
+      function toggleCameraMode() {
+        const cam = findNamedGlbCamera();
+        if (!useGlbCamera) {
+          if (!cam) return;
+          glbCamera = cam;
+          baseQuat = glbCamera.quaternion.clone();
+          yaw = 0;
+          pitch = 0;
+          useGlbCamera = true;
+        } else {
+          useGlbCamera = false;
+          if (glbCamera && baseQuat) {
+            glbCamera.quaternion.copy(baseQuat);
+          }
+        }
+      }
+
+      function handleKeyDown(e) {
         if (e.repeat) return;
-        const tag = e.target && e.target.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-        if (e.key === 'c' || e.key === 'C' || e.code === 'KeyC') {
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        if (e.key === 'c' || e.key === 'C') {
           toggleCameraMode();
         }
       }
 
-      if (!boundParentKey) {
-        window.addEventListener('keydown', onKeyDown, true);
-        boundParentKey = true;
+      function handlePointerDown(e) {
+        if (!useGlbCamera) return;
+        isDragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
       }
 
-      function bindLookControls(doc) {
-        if (!doc || boundDoc === doc) return;
-        boundDoc = doc;
+      function handlePointerMove(e) {
+        if (!useGlbCamera || !isDragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
 
-        doc.addEventListener('keydown', onKeyDown, true);
-
-        doc.addEventListener('pointerdown', (e) => {
-          if (!usePersonCamera || !activePersonCam) return;
-          isDragging = true;
-          lastX = e.clientX;
-          lastY = e.clientY;
-        }, true);
-
-        doc.addEventListener('pointermove', (e) => {
-          if (!usePersonCamera || !activePersonCam || !isDragging) return;
-          const dx = e.clientX - lastX;
-          const dy = e.clientY - lastY;
-          lastX = e.clientX;
-          lastY = e.clientY;
-
-          const sensitivity = 0.003;
-          yaw -= dx * sensitivity;
-          pitch -= dy * sensitivity;
-          const maxPitch = Math.PI * 0.47;
-          pitch = Math.max(-maxPitch, Math.min(maxPitch, pitch));
-        }, true);
-
-        doc.addEventListener('pointerup', () => {
-          isDragging = false;
-        }, true);
+        const sensitivity = 0.004;
+        yaw -= dx * sensitivity;
+        pitch -= dy * sensitivity;
+        const maxPitch = Math.PI * 0.45;
+        pitch = Math.max(-maxPitch, Math.min(maxPitch, pitch));
       }
 
-      function updateCameraLoop() {
-        requestAnimationFrame(updateCameraLoop);
+      function handlePointerUp() {
+        isDragging = false;
+      }
+
+      function bindTargetEvents(target) {
+        if (!target || target.__glbCamBound) return;
+        target.__glbCamBound = true;
+        target.addEventListener('keydown', handleKeyDown, true);
+        target.addEventListener('pointerdown', handlePointerDown, true);
+        target.addEventListener('pointermove', handlePointerMove, true);
+        target.addEventListener('pointerup', handlePointerUp, true);
+        target.addEventListener('pointercancel', handlePointerUp, true);
+      }
+
+      window.addEventListener('keydown', handleKeyDown, true);
+      window.addEventListener('pointerdown', handlePointerDown, true);
+      window.addEventListener('pointermove', handlePointerMove, true);
+      window.addEventListener('pointerup', handlePointerUp, true);
+      window.addEventListener('pointercancel', handlePointerUp, true);
+
+      mapFrame.addEventListener('load', () => {
         try {
           const win = mapFrame.contentWindow;
           const doc = mapFrame.contentDocument || (win && win.document);
+          bindTargetEvents(win);
+          bindTargetEvents(doc);
+        } catch (e) {}
+      });
+
+      function updateGlbCameraLook() {
+        requestAnimationFrame(updateGlbCameraLook);
+        if (!useGlbCamera) return;
+
+        try {
+          const win = mapFrame.contentWindow;
           const scene = win && (win.scene || win.__THREE_SCENE__);
-          if (!win || !doc || !scene) return;
-
-          bindLookControls(doc);
-
-          // GLB内の「人」という名前のPerspectiveCameraを検索
-          let foundCam = null;
-          scene.traverse((obj) => {
-            if (!foundCam && obj.isPerspectiveCamera && obj.name === '人') {
-              foundCam = obj;
-            }
-          });
-
-          if (!worldCamera && win.camera && win.camera !== foundCam) {
-            worldCamera = win.camera;
-          }
-
-          if (!foundCam) {
-            activePersonCam = null;
-            if (worldCamera && win.camera !== worldCamera) {
-              win.camera = worldCamera;
-            }
-            if (win.controls) {
-              win.controls.enabled = true;
-            }
+          const cam = findNamedGlbCamera();
+          if (!cam) {
+            useGlbCamera = false;
             return;
           }
-
-          if (activePersonCam !== foundCam) {
-            activePersonCam = foundCam;
-            activePersonCam.rotation.order = 'YXZ';
-            yaw = activePersonCam.rotation.y || 0;
-            pitch = activePersonCam.rotation.x || 0;
+          if (cam !== glbCamera) {
+            glbCamera = cam;
+            baseQuat = glbCamera.quaternion.clone();
           }
 
-          if (usePersonCamera) {
-            // 首を回すようにその場でYaw/Pitch回転を適用
-            activePersonCam.rotation.order = 'YXZ';
-            activePersonCam.rotation.y = yaw;
-            activePersonCam.rotation.x = pitch;
-
-            // アスペクト比を画面に合わせる
-            const canvas = doc.querySelector('canvas');
-            if (canvas && canvas.clientWidth && canvas.clientHeight) {
-              const aspect = canvas.clientWidth / canvas.clientHeight;
-              if (Math.abs(activePersonCam.aspect - aspect) > 0.001) {
-                activePersonCam.aspect = aspect;
-                activePersonCam.updateProjectionMatrix();
-              }
-            }
-
-            if (win.controls) {
-              win.controls.enabled = false;
-            }
-            if (win.camera !== activePersonCam) {
-              win.camera = activePersonCam;
-            }
-          } else {
-            if (worldCamera) {
-              if (win.camera !== worldCamera) {
-                win.camera = worldCamera;
-              }
-              if (win.controls) {
-                win.controls.object = worldCamera;
-                win.controls.enabled = true;
-              }
-            }
+          const headQuat = new (win.THREE ? win.THREE.Quaternion : Object)();
+          if (win && win.THREE && win.THREE.Euler && win.THREE.Quaternion) {
+            const euler = new win.THREE.Euler(pitch, yaw, 0, 'YXZ');
+            const lookQuat = new win.THREE.Quaternion().setFromEuler(euler);
+            glbCamera.quaternion.copy(baseQuat).multiply(lookQuat);
           }
 
-          // レンダラーの描画カメラをモードに応じて切替
-          if (win.renderer && win.renderer.render && !hookedRender) {
-            const origRender = win.renderer.render.bind(win.renderer);
-            win.renderer.render = function (scn, cam) {
-              if (usePersonCamera && activePersonCam) {
-                return origRender(scn, activePersonCam);
-              }
-              if (!usePersonCamera && worldCamera) {
-                return origRender(scn, worldCamera);
-              }
-              return origRender(scn, cam);
-            };
-            hookedRender = true;
+          if (scene && typeof scene.updateMatrixWorld === 'function') {
+            scene.updateMatrixWorld(true);
           }
-        } catch (e) {
-          // クロスオリジンまたは初期化待機中はスキップ
-        }
+          if (win && win.renderer && typeof win.renderer.render === 'function' && scene) {
+            win.renderer.render(scene, glbCamera);
+          }
+          void headQuat;
+        } catch (e) {}
       }
 
-      requestAnimationFrame(updateCameraLoop);
+      requestAnimationFrame(updateGlbCameraLook);
     })();
   </script>
 </body>
