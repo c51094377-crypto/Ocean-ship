@@ -101,7 +101,7 @@
         <input id="glb-input" type="file" accept=".glb,model/gltf-binary" />
       </div>
       <div id="status">GLBファイルを選択してください。</div>
-      <div class="hint">移動: WASD / 矢印キー ｜ 視点: 画面を指でドラッグ ｜ 地面レーザー: 1.475 ｜ 壁レーザー: 1.0</div>
+      <div class="hint">移動: WASD / 矢印キー ｜ ジャンプ: Space(高さ約1.0) ｜ 視点: 指ドラッグ</div>
     </div>
   </div>
 
@@ -112,11 +112,12 @@
     const FLOOR_LASER_LENGTH = 1.475; // 地面判定レーザー（カメラY基準で Y - 1.475）
     const WALL_LASER_LENGTH = 1.0;    // 壁判定レーザーの長さ（約1.0）
     const GRAVITY = -24.0;
-    const MOVE_SPEED = 3.0;           // 移動速度（少し控えめに調整）
+    const JUMP_HEIGHT = 1.0;          // 跳躍の高さ（約1.0）
+    const JUMP_VELOCITY = Math.sqrt(2 * Math.abs(GRAVITY) * JUMP_HEIGHT);
+    const MOVE_SPEED = 3.0;
     const LOOK_SENSITIVITY = 0.0045;
-    const BODY_CLEARANCE = 0.35;      // 壁手前で止める余裕距離
+    const BODY_CLEARANCE = 0.35;
 
-    // 目線高さ(0)から足元(-1.475)までの水平レーザー高さオフセット
     const WALL_HEIGHT_OFFSETS = [0, -0.35, -0.7, -1.05, -1.35];
 
     const container = document.getElementById('canvas-container');
@@ -158,6 +159,7 @@
     let yaw = 0;
     let pitch = 0;
     let verticalVelocity = 0;
+    let isGrounded = false;
 
     const keys = new Set();
     let isDragging = false;
@@ -299,6 +301,7 @@
         updateAspect(activeCamera);
         syncAnglesFromCamera(activeCamera);
         verticalVelocity = 0;
+        isGrounded = false;
       } catch (err) {
         console.error(err);
         statusEl.textContent = `読み込みエラー: ${file.name} (${err?.message || err})`;
@@ -316,6 +319,13 @@
     });
 
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (isGrounded) {
+          verticalVelocity = JUMP_VELOCITY;
+          isGrounded = false;
+        }
+      }
       keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => {
@@ -423,18 +433,22 @@
         }
       }
 
+      // 重力適用
       verticalVelocity += GRAVITY * dt;
       activeCamera.position.y += verticalVelocity * dt;
 
-      if (collisionMeshes.length > 0) {
+      // 地面判定レーザー（カメラY基準で Y - 1.475）
+      isGrounded = false;
+      if (collisionMeshes.length > 0 && verticalVelocity <= 0) {
         downRaycaster.set(activeCamera.position, downDir);
         downRaycaster.far = FLOOR_LASER_LENGTH;
 
         const hits = downRaycaster.intersectObjects(collisionMeshes, true);
-        if (hits.length > 0 && verticalVelocity <= 0) {
+        if (hits.length > 0) {
           const groundY = hits[0].point.y;
           activeCamera.position.y = groundY + FLOOR_LASER_LENGTH;
           verticalVelocity = 0;
+          isGrounded = true;
         }
       }
     }
