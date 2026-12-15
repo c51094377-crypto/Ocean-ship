@@ -164,8 +164,8 @@
     let meshL4 = null;
     let l3AngleDeg = 0; // 0° 〜 -76°
     let l4AngleDeg = 0; // 0° 〜 -161°
-    const L2_TURN_SPEED = 1.4;    // rad/s
-    const RF_ROT_SPEED = 90.0;    // deg/s
+    const L2_TURN_SPEED = 0.8;    // rad/s（少しゆっくり調整）
+    const RF_ROT_SPEED = 45.0;    // deg/s（少しゆっくり調整）
 
     const euler = new THREE.Euler(0, 0, 0, 'YXZ');
     let yaw = 0;
@@ -250,8 +250,8 @@
 
         if (meshL3) {
           let rfDelta = 0;
-          if (keys.has('KeyR')) rfDelta += RF_ROT_SPEED * dt;
-          if (keys.has('KeyF')) rfDelta -= RF_ROT_SPEED * dt;
+          if (keys.has('KeyR')) rfDelta -= RF_ROT_SPEED * dt;
+          if (keys.has('KeyF')) rfDelta += RF_ROT_SPEED * dt;
           if (rfDelta !== 0) {
             l3AngleDeg = THREE.MathUtils.clamp(l3AngleDeg + rfDelta, -76, 0);
             meshL3.rotation.z = THREE.MathUtils.degToRad(l3AngleDeg);
@@ -261,8 +261,8 @@
       } else if (activePartMode === 2) {
         if (meshL4) {
           let rfDelta = 0;
-          if (keys.has('KeyR')) rfDelta += RF_ROT_SPEED * dt;
-          if (keys.has('KeyF')) rfDelta -= RF_ROT_SPEED * dt;
+          if (keys.has('KeyR')) rfDelta -= RF_ROT_SPEED * dt;
+          if (keys.has('KeyF')) rfDelta += RF_ROT_SPEED * dt;
           if (rfDelta !== 0) {
             l4AngleDeg = THREE.MathUtils.clamp(l4AngleDeg + rfDelta, -161, 0);
             meshL4.rotation.z = THREE.MathUtils.degToRad(l4AngleDeg);
