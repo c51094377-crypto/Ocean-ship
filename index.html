@@ -163,6 +163,15 @@
       text-align: center;
       margin-top: 6px;
     }
+    #ocean-world-frame {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      z-index: 1;
+      pointer-events: none;
+    }
   </style>
 
   <script type="importmap">
@@ -175,6 +184,11 @@
   </script>
 </head>
 <body>
+  <iframe
+    id="ocean-world-frame"
+    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.50&rays=0.85&wake=1.25&wkeep=1.00&cx=68.07&cy=31.79&cz=69.21&tx=0.57&ty=-6.33&tz=1.09&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
+    allow="fullscreen; autoplay"
+  ></iframe>
   <div id="canvas-container"></div>
   <div id="center-dot"></div>
 
@@ -199,7 +213,6 @@
   <script type="module">
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-    import { CSS3DObject, CSS3DRenderer } from 'three/addons/renderers/CSS3DRenderer.js';
 
     const FLOOR_LASER_LENGTH = 1.475; // 地面判定レーザー（カメラY基準で Y - 1.475）
     const WALL_LASER_LENGTH = 1.0;    // 壁判定レーザーの長さ（約1.0）
@@ -214,9 +227,6 @@
     // 目線高さ(0)から腰・膝付近までの壁判定オフセット
     const WALL_HEIGHT_OFFSETS = [0, -0.35, -0.7, -1.0];
 
-    const OCEAN_WORLD_URL =
-      'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.50&rays=0.85&wake=1.25&wkeep=1.00&cx=68.07&cy=31.79&cz=69.21&tx=0.57&ty=-6.33&tz=1.09&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
-
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('glb-input');
     const statusEl = document.getElementById('status');
@@ -228,37 +238,13 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.0;
     renderer.domElement.style.position = 'fixed';
     renderer.domElement.style.inset = '0';
     renderer.domElement.style.zIndex = '2';
-    renderer.domElement.style.pointerEvents = 'none';
     container.appendChild(renderer.domElement);
 
-    const css3dRenderer = new CSS3DRenderer();
-    css3dRenderer.setSize(window.innerWidth, window.innerHeight);
-    css3dRenderer.domElement.style.position = 'fixed';
-    css3dRenderer.domElement.style.inset = '0';
-    css3dRenderer.domElement.style.zIndex = '1';
-    css3dRenderer.domElement.style.pointerEvents = 'none';
-    container.appendChild(css3dRenderer.domElement);
-
     const scene = new THREE.Scene();
-
-    // URLからそのまま動くフィールドマップ描画エンジンをワールドフィールドとしてシーン配置
-    const worldIframe = document.createElement('iframe');
-    worldIframe.src = OCEAN_WORLD_URL;
-    worldIframe.style.width = '1920px';
-    worldIframe.style.height = '1080px';
-    worldIframe.style.border = '0';
-    worldIframe.style.pointerEvents = 'none';
-    worldIframe.allow = 'fullscreen; autoplay';
-
-    const worldFieldObject = new CSS3DObject(worldIframe);
-    worldFieldObject.name = 'OceanWorldField';
-    worldFieldObject.position.set(0, -1.475, -180);
-    worldFieldObject.scale.set(0.35, 0.35, 0.35);
-    scene.add(worldFieldObject);
 
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
     scene.add(hemiLight);
@@ -782,13 +768,14 @@
       isDragging = false;
     });
 
-    window.addEventListener('pointerdown', (e) => {
+    renderer.domElement.addEventListener('pointerdown', (e) => {
       isDragging = true;
       lastPointerX = e.clientX;
       lastPointerY = e.clientY;
+      renderer.domElement.setPointerCapture(e.pointerId);
     });
 
-    window.addEventListener('pointermove', (e) => {
+    renderer.domElement.addEventListener('pointermove', (e) => {
       if (!isDragging) return;
       const dx = e.clientX - lastPointerX;
       const dy = e.clientY - lastPointerY;
@@ -801,13 +788,16 @@
       applyCameraRotation();
     });
 
-    function endDrag() {
+    function endDrag(e) {
       if (!isDragging) return;
       isDragging = false;
+      if (e && renderer.domElement.hasPointerCapture(e.pointerId)) {
+        renderer.domElement.releasePointerCapture(e.pointerId);
+      }
     }
 
-    window.addEventListener('pointerup', endDrag);
-    window.addEventListener('pointercancel', endDrag);
+    renderer.domElement.addEventListener('pointerup', endDrag);
+    renderer.domElement.addEventListener('pointercancel', endDrag);
 
     function rayHitsWall(origin, dir, maxDist) {
       wallRaycaster.set(origin, dir);
@@ -970,7 +960,6 @@
 
     window.addEventListener('resize', () => {
       renderer.setSize(window.innerWidth, window.innerHeight);
-      css3dRenderer.setSize(window.innerWidth, window.innerHeight);
       updateAspect(activeCamera);
     });
 
@@ -982,7 +971,6 @@
 
       updatePhysicsAndMovement(dt, now / 1000);
       renderer.render(scene, activeCamera);
-      css3dRenderer.render(scene, activeCamera);
     }
 
     requestAnimationFrame(animate);
