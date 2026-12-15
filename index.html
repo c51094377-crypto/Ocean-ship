@@ -196,6 +196,31 @@
         return found;
       }
 
+      function setWorldPlacementMode(active) {
+        try {
+          const win = frame.contentWindow;
+          const doc = frame.contentDocument || (win && win.document);
+          if (!doc) return;
+          const elements = Array.from(doc.querySelectorAll('button, input[type="checkbox"], label, div, span'));
+          for (const el of elements) {
+            const text = (el.textContent || '').trim();
+            if (text.includes('ワールド配置') || text.includes('自動ドローン飛行')) {
+              if (el.tagName === 'INPUT' && el.type === 'checkbox') {
+                if (active && el.checked) {
+                  el.checked = false;
+                  el.dispatchEvent(new Event('change', { bubbles: true }));
+                  el.click();
+                }
+              } else if (active && el.tagName === 'BUTTON' && el.getAttribute('aria-pressed') === 'true') {
+                el.click();
+              }
+            }
+          }
+        } catch (e) {
+          // スキップ
+        }
+      }
+
       function applyCameraReference(targetCam) {
         try {
           const win = frame.contentWindow;
@@ -228,6 +253,7 @@
 
           if (!useGlbCamera) {
             if (!cam) return;
+            setWorldPlacementMode(true);
             glbCam = cam;
             if (!originalCamera) {
               originalCamera = win.camera || win.__THREE_CAMERA__ || null;
@@ -330,6 +356,7 @@
             baseQuat = glbCam.quaternion.clone();
           }
           if (useGlbCamera && glbCam) {
+            setWorldPlacementMode(true);
             applyCameraReference(glbCam);
           }
         } catch (e) {
