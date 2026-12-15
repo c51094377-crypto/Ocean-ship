@@ -117,8 +117,10 @@
     const MOVE_SPEED = 3.0;
     const LOOK_SENSITIVITY = 0.0045;
     const BODY_CLEARANCE = 0.35;
+    const STEP_CLIMB_HEIGHT = 0.45;   // そのまま歩いて登れる低い段差の高さ上限
 
-    const WALL_HEIGHT_OFFSETS = [0, -0.35, -0.7, -1.05, -1.35];
+    // 目線高さ(0)から腰・膝付近までの壁判定オフセット
+    const WALL_HEIGHT_OFFSETS = [0, -0.35, -0.7, -1.0];
 
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('glb-input');
@@ -160,6 +162,7 @@
     let pitch = 0;
     let verticalVelocity = 0;
     let isGrounded = false;
+    let lastGroundY = 0;
 
     const keys = new Set();
     let isDragging = false;
@@ -302,6 +305,7 @@
         syncAnglesFromCamera(activeCamera);
         verticalVelocity = 0;
         isGrounded = false;
+        lastGroundY = activeCamera.position.y - FLOOR_LASER_LENGTH;
       } catch (err) {
         console.error(err);
         statusEl.textContent = `読み込みエラー: ${file.name} (${err?.message || err})`;
@@ -387,6 +391,38 @@
       return false;
     }
 
+    // 移動先の足元（Y - FLOOR_LASER_LENGTH）から登れる段差か判定
+    function canStepUpAt(stepVec) {
+      const dir = stepVec.clone().normalize();
+      const probeX = activeCamera.position.x + dir.x * Math.min(stepVec.length() + 0.1, 0.4);
+      const probeZ = activeCamera.position.z + dir.z * Math.min(stepVec.length() + 0.1, 0.4);
+      const currentFeetY = activeCamera.position.y - FLOOR_LASER_LENGTH;
+
+      // 移動先の少し上から下向きにレイを飛ばし、現在の足元より高い床面があるか確認
+      downRaycaster.set(
+        new THREE.Vector3(probeX, currentFeetY + STEP_CLIMB_HEIGHT + 0.05, probeZ),
+        downDir
+      );
+      downRaycaster.far = STEP_CLIMB_HEIGHT + 0.1;
+      const hits = downRaycaster.intersectObjects(collisionMeshes, true);
+      if (hits.length > 0) {
+        const targetFloorY = hits[0].point.y;
+        const stepDeltaY = targetFloorY - currentFeetY;
+        if (stepDeltaY > 0 && stepDeltaY <= STEP_CLIMB_HEIGHT) {
+          // 登った先の高さで頭・体（目線〜STEP_CLIMB_HEIGHT上）が壁に当たらないか確認
+          const futureCamY = targetFloorY + FLOOR_LASER_LENGTH;
+          for (const yOffset of WALL_HEIGHT_OFFSETS) {
+            rayOrigin.set(activeCamera.position.x, futureCamY + yOffset, activeCamera.position.z);
+            if (rayHitsWall(rayOrigin, dir, Math.min(stepVec.length() + BODY_CLEARANCE, WALL_LASER_LENGTH))) {
+              return false;
+            }
+          }
+          return true;
+        }
+      }
+      return false;
+    }
+
     function canMoveWithoutHittingWall(stepVec) {
       const stepLen = stepVec.length();
       if (stepLen < 1e-6 || collisionMeshes.length === 0) return true;
@@ -394,13 +430,21 @@
       const dir = stepVec.clone().normalize();
       const checkDist = Math.min(stepLen + BODY_CLEARANCE, WALL_LASER_LENGTH);
 
+      // ジャンプ中（lastGroundYより高い位置にいる時）は、元の地面+STEP_CLIMB_HEIGHT以下の低い段差を飛び越えられるようにする
+      const currentFeetY = activeCamera.position.y - FLOOR_LASER_LENGTH;
+      const isJumpingOverLowObstacle = !isGrounded && currentFeetY > lastGroundY + 0.15;
+
       for (const yOffset of WALL_HEIGHT_OFFSETS) {
-        rayOrigin.set(
-          activeCamera.position.x,
-          activeCamera.position.y + yOffset,
-          activeCamera.position.z
-        );
+        const rayY = activeCamera.position.y + yOffset;
+        if (isJumpingOverLowObstacle && rayY < lastGroundY + STEP_CLIMB_HEIGHT + 0.1) {
+          continue;
+        }
+        rayOrigin.set(activeCamera.position.x, rayY, activeCamera.position.z);
         if (rayHitsWall(rayOrigin, dir, checkDist)) {
+          // 低い段差として登れるケースなら通過を許可
+          if (yOffset === WALL_HEIGHT_OFFSETS[WALL_HEIGHT_OFFSETS.length - 1] && canStepUpAt(stepVec)) {
+            return true;
+          }
           return false;
         }
       }
@@ -449,6 +493,7 @@
           activeCamera.position.y = groundY + FLOOR_LASER_LENGTH;
           verticalVelocity = 0;
           isGrounded = true;
+          lastGroundY = groundY;
         }
       }
     }
