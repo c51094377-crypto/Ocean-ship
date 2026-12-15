@@ -193,7 +193,7 @@
     <div class="telegraph-title">ENGINE TELEGRAPH</div>
     <div id="telegraph-readout" class="telegraph-readout">STOP (0.0)</div>
     <div id="telegraph-steps" class="telegraph-steps"></div>
-    <div class="telegraph-hint">W: 増速/前進 ｜ S: 減速/後進</div>
+    <div class="telegraph-hint">操舵輪E後 W: 前進/増速 ｜ S: 後進/減速</div>
   </div>
 
   <script type="module">
@@ -284,11 +284,13 @@
     scene.add(lightGroup5);
     const tempWorldPos = new THREE.Vector3();
 
-    // 操舵輪（グループ「操舵輪」とその子メッシュ・A/D回転）
+    // 操舵輪（グループ「操舵輪」とその子メッシュ・A/D回転）・中型水先案内船グループ
     let steeringWheelGroup = null;
     let steeringWheelMeshes = [];
+    let pilotBoatGroup = null;
     let isSteeringControlActive = false;
     const STEERING_WHEEL_SPEED = 1.4; // rad/s
+    const STEERING_AIM_MAX_DISTANCE = 15.0;
     const centerAimRaycaster = new THREE.Raycaster();
     const screenCenterNDC = new THREE.Vector2(0, 0);
 
@@ -406,6 +408,7 @@
 
     function setupSteeringWheel(root) {
       steeringWheelGroup = findObjectByName(root, '操舵輪', true);
+      pilotBoatGroup = findObjectByName(root, '中型水先案内船', true);
       steeringWheelMeshes = [];
       isSteeringControlActive = false;
 
@@ -420,9 +423,11 @@
 
     function isCenterDotAimingAtSteeringWheelMesh() {
       if (!steeringWheelGroup || steeringWheelMeshes.length === 0 || !activeCamera) return false;
+      centerAimRaycaster.near = 0;
+      centerAimRaycaster.far = STEERING_AIM_MAX_DISTANCE;
       centerAimRaycaster.setFromCamera(screenCenterNDC, activeCamera);
       const hits = centerAimRaycaster.intersectObjects(steeringWheelMeshes, true);
-      return hits.length > 0;
+      return hits.length > 0 && hits[0].distance <= STEERING_AIM_MAX_DISTANCE;
     }
 
     function applySteeringWheelRotation(dt) {
@@ -435,6 +440,34 @@
         if (currentModel) {
           currentModel.updateWorldMatrix(true, true);
         }
+      }
+    }
+
+    function applyPilotBoatTelegraphMovement(dt) {
+      if (!isSteeringControlActive || !pilotBoatGroup) return;
+      const telegraphSpeed = TELEGRAPH_STAGES[telegraphIndex].speed;
+      if (Math.abs(telegraphSpeed) <= 1e-6) return;
+
+      activeCamera.getWorldDirection(forwardVec);
+      forwardVec.y = 0;
+      if (forwardVec.lengthSq() > 1e-8) {
+        forwardVec.normalize();
+      } else {
+        forwardVec.set(0, 0, -1);
+      }
+
+      const boatStepX = forwardVec.x * telegraphSpeed * dt;
+      const boatStepZ = forwardVec.z * telegraphSpeed * dt;
+      pilotBoatGroup.position.x += boatStepX;
+      pilotBoatGroup.position.z += boatStepZ;
+
+      if (steeringWheelGroup && steeringWheelGroup.parent !== pilotBoatGroup) {
+        steeringWheelGroup.position.x += boatStepX;
+        steeringWheelGroup.position.z += boatStepZ;
+      }
+
+      if (currentModel) {
+        currentModel.updateWorldMatrix(true, true);
       }
     }
 
@@ -698,10 +731,12 @@
         }
       }
 
-      if (e.code === 'KeyW' && !e.repeat) {
-        stepTelegraph(-1);
-      } else if (e.code === 'KeyS' && !e.repeat) {
-        stepTelegraph(1);
+      if (isSteeringControlActive && !e.repeat) {
+        if (e.code === 'KeyW') {
+          stepTelegraph(-1);
+        } else if (e.code === 'KeyS') {
+          stepTelegraph(1);
+        }
       }
 
       if (e.code === 'Space') {
@@ -836,6 +871,7 @@
     function updatePhysicsAndMovement(dt, nowSec) {
       applyPartRotations(dt);
       applySteeringWheelRotation(dt);
+      applyPilotBoatTelegraphMovement(dt);
       updateLightPositionsAndVisibility(nowSec);
 
       activeCamera.getWorldDirection(forwardVec);
@@ -848,13 +884,9 @@
       rightVec.crossVectors(forwardVec, worldUp).normalize();
 
       moveDir.set(0, 0, 0);
-      const telegraphSpeed = TELEGRAPH_STAGES[telegraphIndex].speed;
-      if (Math.abs(telegraphSpeed) > 1e-6) {
-        moveDir.addScaledVector(forwardVec, telegraphSpeed);
-      }
-      if (keys.has('ArrowUp')) moveDir.addScaledVector(forwardVec, MOVE_SPEED);
-      if (keys.has('ArrowDown')) moveDir.addScaledVector(forwardVec, -MOVE_SPEED);
       if (!isSteeringControlActive) {
+        if (keys.has('KeyW') || keys.has('ArrowUp')) moveDir.addScaledVector(forwardVec, MOVE_SPEED);
+        if (keys.has('KeyS') || keys.has('ArrowDown')) moveDir.addScaledVector(forwardVec, -MOVE_SPEED);
         if (keys.has('KeyD') || keys.has('ArrowRight')) moveDir.addScaledVector(rightVec, MOVE_SPEED);
         if (keys.has('KeyA') || keys.has('ArrowLeft')) moveDir.addScaledVector(rightVec, -MOVE_SPEED);
       }
