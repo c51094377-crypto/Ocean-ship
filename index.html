@@ -200,7 +200,7 @@
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    const FIELD_MAP_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
+    const OCEAN_ENGINE_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
 
     const FLOOR_LASER_LENGTH = 1.475; // 地面判定レーザー（カメラY基準で Y - 1.475）
     const WALL_LASER_LENGTH = 1.0;    // 壁判定レーザーの長さ（約1.0）
@@ -221,17 +221,18 @@
     const telegraphReadoutEl = document.getElementById('telegraph-readout');
     const telegraphStepsEl = document.getElementById('telegraph-steps');
 
-    const fieldMapIframe = document.createElement('iframe');
-    fieldMapIframe.id = 'field-map-iframe';
-    fieldMapIframe.src = FIELD_MAP_URL;
-    fieldMapIframe.setAttribute('allow', 'autoplay; fullscreen');
-    fieldMapIframe.style.position = 'absolute';
-    fieldMapIframe.style.inset = '0';
-    fieldMapIframe.style.width = '100%';
-    fieldMapIframe.style.height = '100%';
-    fieldMapIframe.style.border = '0';
-    fieldMapIframe.style.pointerEvents = 'none';
-    container.appendChild(fieldMapIframe);
+    const urlOceanSourceFrame = document.createElement('iframe');
+    urlOceanSourceFrame.id = 'url-ocean-engine-frame';
+    urlOceanSourceFrame.src = OCEAN_ENGINE_URL;
+    urlOceanSourceFrame.setAttribute('allow', 'autoplay; fullscreen');
+    urlOceanSourceFrame.style.position = 'fixed';
+    urlOceanSourceFrame.style.inset = '0';
+    urlOceanSourceFrame.style.width = '100%';
+    urlOceanSourceFrame.style.height = '100%';
+    urlOceanSourceFrame.style.border = '0';
+    urlOceanSourceFrame.style.pointerEvents = 'none';
+    urlOceanSourceFrame.style.zIndex = '0';
+    document.body.insertBefore(urlOceanSourceFrame, container);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -240,13 +241,38 @@
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.domElement.style.position = 'relative';
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.zIndex = '1';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
     scene.background = null;
+
+    const integrationEngine = {
+      url: OCEAN_ENGINE_URL,
+      frame: urlOceanSourceFrame,
+      mergeInputs(nowSec, cam, glbRoot, boatRoot) {
+        if (this.frame && this.frame.contentWindow) {
+          try {
+            this.frame.contentWindow.postMessage(
+              {
+                type: 'INTEGRATION_ENGINE_MERGE',
+                engineUrl: this.url,
+                nowSec,
+                camera: cam
+                  ? {
+                      position: cam.position.toArray(),
+                      quaternion: cam.quaternion.toArray()
+                    }
+                  : null,
+                glbLoaded: Boolean(glbRoot),
+                boatPosition: boatRoot ? boatRoot.position.toArray() : null
+              },
+              '*'
+            );
+          } catch (_) {}
+        }
+      }
+    };
 
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
     scene.add(hemiLight);
@@ -958,6 +984,8 @@
           lastGroundY = groundY;
         }
       }
+
+      integrationEngine.mergeInputs(nowSec, activeCamera, currentModel, pilotBoatGroup);
     }
 
     window.addEventListener('resize', () => {
