@@ -239,6 +239,10 @@
       urlParams: {},
       receivedGlb: null,
       receivedUrl: null,
+      urlSentCount: 0,
+      urlReceivedCount: 0,
+      glbSentCount: 0,
+      glbReceivedCount: 0,
       init() {
         this.urlGroup.name = 'relay_url_layer';
         this.glbGroup.name = 'relay_glb_layer';
@@ -303,11 +307,14 @@
         this.urlGroup.add(fieldMesh);
       },
       sendUrl(rawUrl) {
+        this.urlSentCount += 1;
         this.receivedUrl = rawUrl;
         this.buildUrlFieldInScene(rawUrl);
-        this.channel.postMessage({ type: 'SEND_URL', url: rawUrl });
+        this.channel.postMessage({ type: 'SEND_URL', url: rawUrl, sentCount: this.urlSentCount });
+        window.postMessage({ type: 'SEND_URL', url: rawUrl, sentCount: this.urlSentCount }, '*');
       },
       sendGlb(glbObject3D) {
+        this.glbSentCount += 1;
         this.receivedGlb = glbObject3D;
         while (this.glbGroup.children.length > 0) {
           this.glbGroup.remove(this.glbGroup.children[0]);
@@ -315,13 +322,16 @@
         if (glbObject3D) {
           this.glbGroup.add(glbObject3D);
         }
-        this.channel.postMessage({ type: 'SEND_GLB', glbScene: glbObject3D ? glbObject3D.name || 'glb_model' : null });
+        this.channel.postMessage({ type: 'SEND_GLB', glbScene: glbObject3D ? glbObject3D.name || 'glb_model' : null, sentCount: this.glbSentCount });
+        window.postMessage({ type: 'SEND_GLB', glbScene: glbObject3D ? glbObject3D.name || 'glb_model' : null, sentCount: this.glbSentCount }, '*');
       },
       receiveUrlPayload(rawUrl) {
+        this.urlReceivedCount += 1;
         this.receivedUrl = rawUrl;
         this.buildUrlFieldInScene(rawUrl);
       },
       receiveGlbPayload(glbObject3D) {
+        this.glbReceivedCount += 1;
         this.receivedGlb = glbObject3D;
       },
       update(nowSec) {
