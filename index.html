@@ -331,7 +331,7 @@
     worldSpaceGroup.name = 'unified_world_space';
     scene.add(worldSpaceGroup);
 
-    // 板（PlaneGeometry）に指定URLの海を描画するテクスチャ＆メッシュ
+    // 「描画版」メッシュに指定URLの海を描画するテクスチャ＆メッシュ
     const oceanBoardCanvas = document.createElement('canvas');
     oceanBoardCanvas.width = 512;
     oceanBoardCanvas.height = 512;
@@ -349,7 +349,7 @@
       side: THREE.DoubleSide
     });
     const oceanBoardMesh = new THREE.Mesh(oceanBoardGeo, oceanBoardMat);
-    oceanBoardMesh.name = 'ocean_url_board_mesh';
+    oceanBoardMesh.name = '描画版';
     oceanBoardMesh.position.y = 0;
     worldSpaceGroup.add(oceanBoardMesh);
 
@@ -357,54 +357,72 @@
     const windDirX = Math.sin(wdirRad);
     const windDirZ = Math.cos(wdirRad);
 
+    function tryDrawIframeIntoBoard() {
+      if (!oceanBoardCtx || !oceanUrlFrameEl) return false;
+      try {
+        const frameWin = oceanUrlFrameEl.contentWindow;
+        const frameDoc = oceanUrlFrameEl.contentDocument;
+        if (!frameWin || !frameDoc) return false;
+        const frameCanvas = frameDoc.querySelector('canvas');
+        if (!frameCanvas) return false;
+        oceanBoardCtx.drawImage(frameCanvas, 0, 0, oceanBoardCanvas.width, oceanBoardCanvas.height);
+        return true;
+      } catch (_err) {
+        return false;
+      }
+    }
+
     function renderOceanUrlToBoard(nowSec) {
       if (!oceanBoardCtx) return;
       const w = oceanBoardCanvas.width;
       const h = oceanBoardCanvas.height;
 
-      const dayFactor = 1.0 - Math.min(1.0, Math.abs(oceanUrlParams.time - 14.0) / 8.0);
-      const deepHue = 205;
-      const deepSat = Math.round(THREE.MathUtils.clamp(62 + oceanUrlParams.foam * 10, 45, 90));
-      const deepLight = Math.round(
-        THREE.MathUtils.clamp((10 + oceanUrlParams.clarity * 18) * (0.55 + 0.55 * dayFactor), 6, 38)
-      );
-      const midLight = Math.round(
-        THREE.MathUtils.clamp(deepLight + 12 + oceanUrlParams.rays * 5, 14, 52)
-      );
+      const drewFrameCanvas = tryDrawIframeIntoBoard();
+      if (!drewFrameCanvas) {
+        const dayFactor = 1.0 - Math.min(1.0, Math.abs(oceanUrlParams.time - 14.0) / 8.0);
+        const deepHue = 205;
+        const deepSat = Math.round(THREE.MathUtils.clamp(62 + oceanUrlParams.foam * 10, 45, 90));
+        const deepLight = Math.round(
+          THREE.MathUtils.clamp((10 + oceanUrlParams.clarity * 18) * (0.55 + 0.55 * dayFactor), 6, 38)
+        );
+        const midLight = Math.round(
+          THREE.MathUtils.clamp(deepLight + 12 + oceanUrlParams.rays * 5, 14, 52)
+        );
 
-      const grad = oceanBoardCtx.createLinearGradient(0, 0, w, h);
-      grad.addColorStop(0, `hsl(${deepHue}, ${deepSat}%, ${deepLight}%)`);
-      grad.addColorStop(0.5, `hsl(${deepHue + 4}, ${Math.max(30, deepSat - 8)}%, ${midLight}%)`);
-      grad.addColorStop(1, `hsl(${deepHue - 4}, ${deepSat}%, ${Math.max(5, deepLight - 3)}%)`);
-      oceanBoardCtx.fillStyle = grad;
-      oceanBoardCtx.fillRect(0, 0, w, h);
+        const grad = oceanBoardCtx.createLinearGradient(0, 0, w, h);
+        grad.addColorStop(0, `hsl(${deepHue}, ${deepSat}%, ${deepLight}%)`);
+        grad.addColorStop(0.5, `hsl(${deepHue + 4}, ${Math.max(30, deepSat - 8)}%, ${midLight}%)`);
+        grad.addColorStop(1, `hsl(${deepHue - 4}, ${deepSat}%, ${Math.max(5, deepLight - 3)}%)`);
+        oceanBoardCtx.fillStyle = grad;
+        oceanBoardCtx.fillRect(0, 0, w, h);
 
-      const speed = 28 * oceanUrlParams.cspeed * Math.max(0.4, oceanUrlParams.wind);
-      const shiftX = Math.cos(wdirRad) * nowSec * speed;
-      const shiftY = Math.sin(wdirRad) * nowSec * speed;
-      const streakCount = Math.max(12, Math.round(24 * oceanUrlParams.chop));
-      const foamAlpha = THREE.MathUtils.clamp(0.14 * oceanUrlParams.foam, 0.04, 0.55);
+        const speed = 28 * oceanUrlParams.cspeed * Math.max(0.4, oceanUrlParams.wind);
+        const shiftX = Math.cos(wdirRad) * nowSec * speed;
+        const shiftY = Math.sin(wdirRad) * nowSec * speed;
+        const streakCount = Math.max(12, Math.round(24 * oceanUrlParams.chop));
+        const foamAlpha = THREE.MathUtils.clamp(0.14 * oceanUrlParams.foam, 0.04, 0.55);
 
-      oceanBoardCtx.save();
-      oceanBoardCtx.translate(w / 2, h / 2);
-      oceanBoardCtx.rotate(wdirRad);
-      oceanBoardCtx.strokeStyle = `hsla(195, 45%, 82%, ${foamAlpha})`;
-      oceanBoardCtx.lineWidth = Math.max(1, 2.2 * oceanUrlParams.wave * oceanUrlParams.vol);
+        oceanBoardCtx.save();
+        oceanBoardCtx.translate(w / 2, h / 2);
+        oceanBoardCtx.rotate(wdirRad);
+        oceanBoardCtx.strokeStyle = `hsla(195, 45%, 82%, ${foamAlpha})`;
+        oceanBoardCtx.lineWidth = Math.max(1, 2.2 * oceanUrlParams.wave * oceanUrlParams.vol);
 
-      for (let i = -streakCount; i <= streakCount; i++) {
-        const yBase = ((i * (h / streakCount) + shiftY) % h + h) % h - h / 2;
-        oceanBoardCtx.beginPath();
-        for (let x = -w; x <= w; x += 32) {
-          const waveOffset =
-            Math.sin((x + shiftX) * 0.025 + i * 0.7) * (8 * oceanUrlParams.wave * oceanUrlParams.vol) +
-            Math.cos((x - shiftX) * 0.06 - nowSec * 2.2) * (3.5 * oceanUrlParams.chop);
-          const py = yBase + waveOffset;
-          if (x === -w) oceanBoardCtx.moveTo(x, py);
-          else oceanBoardCtx.lineTo(x, py);
+        for (let i = -streakCount; i <= streakCount; i++) {
+          const yBase = ((i * (h / streakCount) + shiftY) % h + h) % h - h / 2;
+          oceanBoardCtx.beginPath();
+          for (let x = -w; x <= w; x += 32) {
+            const waveOffset =
+              Math.sin((x + shiftX) * 0.025 + i * 0.7) * (8 * oceanUrlParams.wave * oceanUrlParams.vol) +
+              Math.cos((x - shiftX) * 0.06 - nowSec * 2.2) * (3.5 * oceanUrlParams.chop);
+            const py = yBase + waveOffset;
+            if (x === -w) oceanBoardCtx.moveTo(x, py);
+            else oceanBoardCtx.lineTo(x, py);
+          }
+          oceanBoardCtx.stroke();
         }
-        oceanBoardCtx.stroke();
+        oceanBoardCtx.restore();
       }
-      oceanBoardCtx.restore();
 
       const posAttr = oceanBoardGeo.attributes.position;
       const dispAmp = Math.max(0.15, oceanUrlParams.vol * oceanUrlParams.wave * 1.1);
