@@ -3,409 +3,682 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ocean World Map + GLB Viewer</title>
+  <title>3D GLB Field Viewer (Standalone Three.js)</title>
   <style>
-- {
+    * {
+      margin: 0;
+      padding: 0;
       box-sizing: border-box;
     }
     html, body {
-      margin: 0;
-      padding: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: #000;
-      font-family: sans-serif;
+      background: #0b1320;
+      color: #eef4fb;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", sans-serif;
     }
-    /* 指定パラメータ付きOcean World Mapを全画面展開 */
-    #mapFrame {
-      position: fixed;
-      top: 0;
-      left: 0;
+    canvas {
+      display: block;
       width: 100vw;
       height: 100vh;
-      border: none;
-      z-index: 1;
     }
-    /* GLB読み込み用コントロールUI */
-    #ui {
+    #hud {
       position: fixed;
-      top: 16px;
-      left: 16px;
-      z-index: 10;
-      background: rgba(10, 15, 25, 0.78);
-      backdrop-filter: blur(6px);
-      padding: 12px 16px;
+      top: 14px;
+      left: 14px;
+      max-width: 440px;
+      background: rgba(12, 20, 34, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.25);
       border-radius: 10px;
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      color: #fff;
-      font-size: 13px;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+      padding: 12px 14px;
+      font-size: 12px;
+      line-height: 1.55;
+      backdrop-filter: blur(8px);
+      z-index: 10;
     }
-    #ui strong {
-      display: block;
+    #hud h1 {
+      font-size: 13px;
+      font-weight: 700;
       margin-bottom: 6px;
-      font-size: 14px;
+      color: #7dd3fc;
+    }
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    button, label.btn {
+      appearance: none;
+      background: rgba(30, 41, 59, 0.9);
+      color: #f8fafc;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    button:hover, label.btn:hover {
+      background: rgba(51, 65, 85, 0.95);
+      border-color: #38bdf8;
+    }
+    button.active {
+      background: rgba(2, 132, 199, 0.75);
+      border-color: #7dd3fc;
     }
     input[type="file"] {
-      color: #fff;
-      margin-top: 4px;
-      display: block;
-      cursor: pointer;
+      display: none;
     }
-    .hint {
-      margin-top: 6px;
+    .status {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.18);
+      color: #cbd5e1;
       font-size: 11px;
-      color: #b0c4de;
+    }
+    .gimmick-panel {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      width: 270px;
+      background: rgba(12, 20, 34, 0.82);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 12px;
+      backdrop-filter: blur(8px);
+      z-index: 10;
+    }
+    .gimmick-panel h2 {
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      color: #7dd3fc;
+    }
+    .control-item {
+      margin-bottom: 10px;
+    }
+    .control-item label {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 4px;
+      font-size: 11px;
+      color: #e2e8f0;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #38bdf8;
+    }
+    #crosshair {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      width: 8px;
+      height: 8px;
+      margin-left: -4px;
+      margin-top: -4px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.65);
+      pointer-events: none;
+      z-index: 9;
     }
   </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+      }
+    }
+  </script>
 </head>
 <body>
-  <div id="ui">
-    <strong>GLBモデル配置</strong>
-    <div>GLBを選択、または画面へドロップ</div>
-    <input type="file" id="fileInput" accept=".glb,.gltf" />
-    <div class="hint">※左ドラッグ回転 / 右ドラッグ移動 / ホイールズーム</div>
-    <div class="hint">※Cキー：GLB内「camera」へ視点切替（ドラッグで首振り）</div>
+  <div id="crosshair"></div>
+
+  <div id="hud">
+    <h1>GLB Walk &amp; Gimmick Viewer</h1>
+    <div>
+      <strong>移動:</strong> WASD / 矢印キー <strong>ジャンプ:</strong> Space <strong>視点:</strong> ドラッグ / ポインタロック<br />
+      <strong>カメラ切替:</strong> Cキー または下ボタン（歩行視点 / GLB内カメラ / 俯瞰）
+    </div>
+    <div class="row">
+      <label class="btn" for="glb-file">GLBを読み込む</label>
+      <input id="glb-file" type="file" accept=".glb,.gltf" />
+      <button id="btn-cam-walk" class="active">歩行カメラ</button>
+      <button id="btn-cam-glb">GLBカメラ</button>
+      <button id="btn-cam-overview">俯瞰カメラ</button>
+      <button id="btn-reset-pos">初期位置へ</button>
+    </div>
+    <div class="status" id="status-text">
+      モデル: 未読込（テスト床を表示中） / アクティブカメラ: 歩行カメラ
+    </div>
   </div>
 
-  <iframe
-    id="mapFrame"
-    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=2.50&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=2.20&clarity=0.30&rays=1.60&wake=1.25&wkeep=1.00&cx=142.14&cy=-3.77&cz=66.69&tx=0.19&ty=-14.32&tz=4.05&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-    allow="autoplay; fullscreen"
-  ></iframe>
+  <div class="gimmick-panel">
+    <h2>ギミック・照明コントロール</h2>
 
-  <script>
-    const mapFrame = document.getElementById('mapFrame');
-    const fileInput = document.getElementById('fileInput');
+    <div class="control-item">
+      <label><span>操舵輪 (Helm)</span><span id="val-helm">0°</span></label>
+      <input id="input-helm" type="range" min="-180" max="180" step="1" value="0" />
+    </div>
 
-    // 選択されたGLBファイルをマップ側のdropイベントとして転送して空間配置させる
-    function sendFileToMap(file) {
-      if (!file) return;
-      try {
-        const win = mapFrame.contentWindow;
-        const doc = mapFrame.contentDocument || win.document;
-        const dataTransfer = new DataTransfer();
-        dataTransfer.items.add(file);
+    <div class="control-item">
+      <label><span>テレグラフ (Telegraph)</span><span id="val-telegraph">STOP</span></label>
+      <input id="input-telegraph" type="range" min="-2" max="3" step="1" value="0" />
+    </div>
 
-        const dropEvent = new DragEvent('drop', {
-          bubbles: true,
-          cancelable: true,
-          dataTransfer: dataTransfer
-        });
+    <div class="control-item">
+      <label><span>デッキライト (Lights)</span><span id="val-lights">ON</span></label>
+      <div class="row" style="margin-top: 4px;">
+        <button id="btn-lights-toggle" class="active">ライト切替</button>
+      </div>
+    </div>
 
-        const target = doc.querySelector('canvas') || doc.body;
-        target.dispatchEvent(dropEvent);
-      } catch (e) {
-        // 異なるドメイン(クロスオリジン)で運用している場合のフォールバック案内
-        alert('別ドメインから開いているためファイル選択ボタンからは直接転送できません。GLBファイルを直接マップ画面へドラッグ＆ドロップしてください。');
+    <div class="control-item">
+      <label><span>L2 ギミック</span><span id="val-l2">OFF</span></label>
+      <div class="row" style="margin-top: 4px;">
+        <button id="btn-l2">L2 切替</button>
+      </div>
+    </div>
+
+    <div class="control-item">
+      <label><span>L3 ギミック</span><span id="val-l3">OFF</span></label>
+      <div class="row" style="margin-top: 4px;">
+        <button id="btn-l3">L3 切替</button>
+      </div>
+    </div>
+
+    <div class="control-item">
+      <label><span>L4 ギミック</span><span id="val-l4">OFF</span></label>
+      <div class="row" style="margin-top: 4px;">
+        <button id="btn-l4">L4 切替</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+    // ==========================================
+    // 1. 基本シーン・レンダラー・カメラ
+    // ==========================================
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b1320);
+    scene.fog = new THREE.FogExp2(0x0b1320, 0.008);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    document.body.appendChild(renderer.domElement);
+
+    const walkCamera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const overviewCamera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    overviewCamera.position.set(0, 14, 18);
+    overviewCamera.lookAt(0, 1, 0);
+
+    let glbCameras = [];
+    let glbCameraIndex = 0;
+    let cameraMode = 'walk'; // 'walk' | 'glb' | 'overview'
+    let activeCamera = walkCamera;
+
+    // ==========================================
+    // 2. 照明・デフォルト環境
+    // ==========================================
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 1.1);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfffbeb, 2.0);
+    dirLight.position.set(10, 18, 12);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(2048, 2048);
+    scene.add(dirLight);
+
+    const deckLights = [];
+    const spotA = new THREE.SpotLight(0xfef08a, 18, 35, Math.PI / 5, 0.45, 1.2);
+    spotA.position.set(0, 5.5, 0);
+    spotA.target.position.set(0, 0, -6);
+    scene.add(spotA, spotA.target);
+    deckLights.push(spotA);
+
+    const pointB = new THREE.PointLight(0x7dd3fc, 8, 20, 1.5);
+    pointB.position.set(0, 3.2, 2);
+    scene.add(pointB);
+    deckLights.push(pointB);
+
+    // ワールド・GLBルート
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    const glbRootGroup = new THREE.Group();
+    worldGroup.add(glbRootGroup);
+
+    // 初期テスト床（GLB読み込み前でも歩けるように配置）
+    const defaultFloorGeo = new THREE.BoxGeometry(40, 1, 40);
+    const defaultFloorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+    const defaultFloor = new THREE.Mesh(defaultFloorGeo, defaultFloorMat);
+    defaultFloor.position.set(0, -0.5, 0);
+    defaultFloor.receiveShadow = true;
+    defaultFloor.userData.isWalkable = true;
+    worldGroup.add(defaultFloor);
+
+    const gridHelper = new THREE.GridHelper(40, 40, 0x38bdf8, 0x1e293b);
+    gridHelper.position.y = 0.01;
+    worldGroup.add(gridHelper);
+
+    // ==========================================
+    // 3. ギミック管理（操舵輪・テレグラフ・ライト・L2/L3/L4）
+    // ==========================================
+    const gimmickState = {
+      helmDeg: 0,
+      telegraphStep: 0,
+      lightsOn: true,
+      l2: false,
+      l3: false,
+      l4: false
+    };
+
+    const gimmickTargets = {
+      helm: [],
+      telegraph: [],
+      l2: [],
+      l3: [],
+      l4: [],
+      extraLights: []
+    };
+
+    function classifyGimmickNodes(root) {
+      gimmickTargets.helm.length = 0;
+      gimmickTargets.telegraph.length = 0;
+      gimmickTargets.l2.length = 0;
+      gimmickTargets.l3.length = 0;
+      gimmickTargets.l4.length = 0;
+      gimmickTargets.extraLights.length = 0;
+
+      root.traverse((obj) => {
+        const name = (obj.name || '').toLowerCase();
+        if (name.includes('helm') || name.includes('wheel') || name.includes('操舵')) {
+          gimmickTargets.helm.push(obj);
+        }
+        if (name.includes('telegraph') || name.includes('テレグラフ')) {
+          gimmickTargets.telegraph.push(obj);
+        }
+        if (name.includes('l2')) {
+          gimmickTargets.l2.push(obj);
+        }
+        if (name.includes('l3')) {
+          gimmickTargets.l3.push(obj);
+        }
+        if (name.includes('l4')) {
+          gimmickTargets.l4.push(obj);
+        }
+        if (obj.isLight) {
+          gimmickTargets.extraLights.push(obj);
+        }
+      });
+    }
+
+    function applyGimmickTransforms(dt) {
+      const helmRad = THREE.MathUtils.degToRad(gimmickState.helmDeg);
+      for (const obj of gimmickTargets.helm) {
+        obj.rotation.z = helmRad;
+      }
+
+      const teleRad = THREE.MathUtils.degToRad(gimmickState.telegraphStep * 28);
+      for (const obj of gimmickTargets.telegraph) {
+        obj.rotation.x = teleRad;
+      }
+
+      for (const light of deckLights) {
+        light.visible = gimmickState.lightsOn;
+      }
+      for (const light of gimmickTargets.extraLights) {
+        light.visible = gimmickState.lightsOn;
+      }
+
+      const l2TargetScale = gimmickState.l2 ? 1.25 : 1.0;
+      const l3TargetAngle = gimmickState.l3 ? Math.PI * 0.5 : 0.0;
+      const l4TargetOffset = gimmickState.l4 ? 1.0 : 0.0;
+
+      for (const obj of gimmickTargets.l2) {
+        obj.scale.lerp(new THREE.Vector3(l2TargetScale, l2TargetScale, l2TargetScale), Math.min(1, dt * 8));
+      }
+      for (const obj of gimmickTargets.l3) {
+        obj.rotation.y = THREE.MathUtils.lerp(obj.rotation.y, l3TargetAngle, Math.min(1, dt * 8));
+      }
+      for (const obj of gimmickTargets.l4) {
+        if (obj.userData.baseY === undefined) obj.userData.baseY = obj.position.y;
+        obj.position.y = THREE.MathUtils.lerp(obj.position.y, obj.userData.baseY + l4TargetOffset, Math.min(1, dt * 8));
       }
     }
 
-    fileInput.addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      sendFileToMap(file);
+    // ==========================================
+    // 4. GLB読み込み＆カメラノード抽出
+    // ==========================================
+    const gltfLoader = new GLTFLoader();
+    const statusText = document.getElementById('status-text');
+
+    function updateStatusText(modelName = '') {
+      const camLabel =
+        cameraMode === 'walk'
+          ? '歩行カメラ'
+          : cameraMode === 'glb'
+          ? `GLBカメラ (${glbCameraIndex + 1}/${Math.max(glbCameras.length, 1)})`
+          : '俯瞰カメラ';
+      statusText.textContent = `モデル: ${modelName || '標準環境'} / アクティブカメラ: ${camLabel} / GLBカメラ数: ${glbCameras.length}`;
+    }
+
+    function setCameraMode(mode) {
+      cameraMode = mode;
+      if (mode === 'glb' && glbCameras.length > 0) {
+        activeCamera = glbCameras[glbCameraIndex % glbCameras.length];
+      } else if (mode === 'overview') {
+        activeCamera = overviewCamera;
+      } else {
+        cameraMode = 'walk';
+        activeCamera = walkCamera;
+      }
+
+      activeCamera.aspect = window.innerWidth / window.innerHeight;
+      activeCamera.updateProjectionMatrix();
+
+      document.getElementById('btn-cam-walk').classList.toggle('active', cameraMode === 'walk');
+      document.getElementById('btn-cam-glb').classList.toggle('active', cameraMode === 'glb');
+      document.getElementById('btn-cam-overview').classList.toggle('active', cameraMode === 'overview');
+      updateStatusText(glbRootGroup.userData.modelName || '');
+    }
+
+    function loadGlbFromBuffer(arrayBuffer, fileName) {
+      gltfLoader.parse(
+        arrayBuffer,
+        '',
+        (gltf) => {
+          while (glbRootGroup.children.length > 0) {
+            glbRootGroup.remove(glbRootGroup.children[0]);
+          }
+          glbCameras = [];
+          glbCameraIndex = 0;
+
+          const model = gltf.scene || gltf.scenes[0];
+          model.traverse((child) => {
+            if (child.isMesh) {
+              child.castShadow = true;
+              child.receiveShadow = true;
+            }
+            if (child.isCamera || (child.name && child.name.toLowerCase().includes('camera'))) {
+              if (child.isCamera) {
+                glbCameras.push(child);
+              }
+            }
+          });
+
+          glbRootGroup.add(model);
+          glbRootGroup.userData.modelName = fileName;
+          classifyGimmickNodes(model);
+
+          // 初期スポーン位置をモデル上部に合わせる
+          const box = new THREE.Box3().setFromObject(model);
+          if (!box.isEmpty()) {
+            const center = new THREE.Vector3();
+            box.getCenter(center);
+            player.pos.set(center.x, box.max.y + 1.8, center.z + 4);
+            player.vel.set(0, 0, 0);
+            overviewCamera.position.set(center.x, box.max.y + 12, center.z + 16);
+            overviewCamera.lookAt(center);
+          }
+
+          setCameraMode('walk');
+          updateStatusText(fileName);
+        },
+        (err) => {
+          console.error('GLB parse error:', err);
+          statusText.textContent = `読み込みエラー: ${fileName}`;
+        }
+      );
+    }
+
+    document.getElementById('glb-file').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const buf = await file.arrayBuffer();
+      loadGlbFromBuffer(buf, file.name);
     });
 
-    // マップ側の追加ライトを削除し、URLの太陽（DirectionalLight）と環境マップ（PMREM/IBL）をメインにして黒潰れを防ぐ
-    (function syncSunLightAndPreventBlackout() {
-      function applySceneLighting() {
-        try {
-          const win = mapFrame.contentWindow;
-          const scene = win && (win.scene || win.__THREE_SCENE__);
-          if (!scene) return false;
+    // ==========================================
+    // 5. 歩行・ジャンプ・床/壁レイキャスト判定
+    // ==========================================
+    const player = {
+      pos: new THREE.Vector3(0, 1.75, 8),
+      vel: new THREE.Vector3(0, 0, 0),
+      eyeHeight: 1.7,
+      radius: 0.45,
+      yaw: 0,
+      pitch: 0,
+      grounded: false
+    };
 
-          let sunLight = null;
-          const extraLights = [];
+    function resetPlayerPosition() {
+      player.pos.set(0, 1.75, 8);
+      player.vel.set(0, 0, 0);
+      player.yaw = 0;
+      player.pitch = 0;
+    }
 
-          scene.traverse((obj) => {
-            if (obj.isLight) {
-              if (!sunLight && obj.isDirectionalLight) {
-                sunLight = obj;
-              } else {
-                extraLights.push(obj);
-              }
-            }
-          });
-
-          // URLの太陽以外の不要なライトを削除
-          for (const light of extraLights) {
-            if (light.parent) {
-              light.parent.remove(light);
-            }
-          }
-
-          // 太陽ライトをメインに設定し、環境光・環境マップで真っ黒になるのを防止
-          if (sunLight) {
-            sunLight.intensity = Math.max(sunLight.intensity || 1.0, 2.2);
-          }
-
-          scene.traverse((obj) => {
-            if (obj.isMesh && obj.material) {
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              for (const mat of mats) {
-                if (scene.environment && !mat.envMap) {
-                  mat.envMap = scene.environment;
-                }
-                if (mat.envMap) {
-                  mat.envMapIntensity = Math.max(mat.envMapIntensity || 1.0, 1.0);
-                }
-                mat.needsUpdate = true;
-              }
-            }
-          });
-
-          return true;
-        } catch (e) {
-          return false;
+    const keys = new Set();
+    window.addEventListener('keydown', (e) => {
+      keys.add(e.code);
+      if (e.code === 'KeyC') {
+        if (cameraMode === 'walk') {
+          if (glbCameras.length > 0) setCameraMode('glb');
+          else setCameraMode('overview');
+        } else if (cameraMode === 'glb') {
+          glbCameraIndex = (glbCameraIndex + 1) % Math.max(glbCameras.length, 1);
+          setCameraMode('glb');
+        } else {
+          setCameraMode('walk');
         }
       }
+    });
+    window.addEventListener('keyup', (e) => keys.delete(e.code));
 
-      mapFrame.addEventListener('load', () => {
-        setInterval(applySceneLighting, 500);
-      });
-    })();
-  </script>
+    let isDragging = false;
+    let prevPointer = { x: 0, y: 0 };
 
-  <!-- ▼ ここから追加（GLB内「camera」PerspectiveCameraへCキー切替＆首振り視点操作） ▼ -->
-  <script>
-    (function initGlbCameraSwitchAndLookAround() {
-      const frame = document.getElementById('mapFrame');
-      let useGlbCamera = false;
-      let glbCam = null;
-      let originalCamera = null;
-      let baseQuat = null;
-      let yaw = 0;
-      let pitch = 0;
-      let isDragging = false;
-      let lastX = 0;
-      let lastY = 0;
-
-      function findGlbCamera(scene) {
-        if (!scene) return null;
-        let found = null;
-        scene.traverse((obj) => {
-          if (found) return;
-          if (
-            (obj.isPerspectiveCamera || obj.type === 'PerspectiveCamera') &&
-            obj.name === 'camera'
-          ) {
-            found = obj;
-          }
-        });
-        return found;
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      isDragging = true;
+      prevPointer = { x: e.clientX, y: e.clientY };
+      if (cameraMode === 'walk' && document.pointerLockElement !== renderer.domElement) {
+        renderer.domElement.requestPointerLock?.();
       }
+    });
 
-      function setWorldPlacementMode(active) {
-        try {
-          const win = frame.contentWindow;
-          const doc = frame.contentDocument || (win && win.document);
-          if (!doc) return;
-          const elements = Array.from(doc.querySelectorAll('button, input[type="checkbox"], label, div, span'));
-          for (const el of elements) {
-            const text = (el.textContent || '').trim();
-            if (text.includes('ワールド配置') || text.includes('自動ドローン飛行')) {
-              if (el.tagName === 'INPUT' && el.type === 'checkbox') {
-                if (active && el.checked) {
-                  el.checked = false;
-                  el.dispatchEvent(new Event('change', { bubbles: true }));
-                  el.click();
-                }
-              } else if (active && el.tagName === 'BUTTON' && el.getAttribute('aria-pressed') === 'true') {
-                el.click();
-              }
-            }
-          }
-        } catch (e) {
-          // スキップ
-        }
+    window.addEventListener('pointerup', () => {
+      isDragging = false;
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (document.pointerLockElement === renderer.domElement) {
+        player.yaw -= e.movementX * 0.0022;
+        player.pitch = THREE.MathUtils.clamp(player.pitch - e.movementY * 0.0022, -Math.PI * 0.46, Math.PI * 0.46);
+      } else if (isDragging) {
+        const dx = e.clientX - prevPointer.x;
+        const dy = e.clientY - prevPointer.y;
+        prevPointer = { x: e.clientX, y: e.clientY };
+        player.yaw -= dx * 0.004;
+        player.pitch = THREE.MathUtils.clamp(player.pitch - dy * 0.004, -Math.PI * 0.46, Math.PI * 0.46);
       }
+    });
 
-      function applyCameraReference(targetCam) {
-        try {
-          const win = frame.contentWindow;
-          if (!win || !targetCam) return;
-          if ('camera' in win) {
-            win.camera = targetCam;
-          }
-          if ('__THREE_CAMERA__' in win) {
-            win.__THREE_CAMERA__ = targetCam;
-          }
-          const controls = win.controls || win.orbitControls || win.__THREE_CONTROLS__;
-          if (controls) {
-            controls.object = targetCam;
-            controls.enabled = !useGlbCamera;
-            if (typeof controls.update === 'function') {
-              controls.update();
-            }
-          }
-        } catch (e) {
-          // スキップ
-        }
-      }
+    const raycaster = new THREE.Raycaster();
+    const downVec = new THREE.Vector3(0, -1, 0);
 
-      function toggleCameraMode() {
-        try {
-          const win = frame.contentWindow;
-          if (!win) return;
-          const scene = win.scene || win.__THREE_SCENE__;
-          const cam = findGlbCamera(scene);
-
-          if (!useGlbCamera) {
-            if (!cam) return;
-            setWorldPlacementMode(true);
-            glbCam = cam;
-            if (!originalCamera) {
-              originalCamera = win.camera || win.__THREE_CAMERA__ || null;
-            }
-            baseQuat = glbCam.quaternion.clone();
-            yaw = 0;
-            pitch = 0;
-            useGlbCamera = true;
-            applyCameraReference(glbCam);
-          } else {
-            useGlbCamera = false;
-            if (glbCam && baseQuat) {
-              glbCam.quaternion.copy(baseQuat);
-            }
-            if (originalCamera) {
-              applyCameraReference(originalCamera);
-            }
-          }
-        } catch (e) {
-          // クロスオリジンまたは初期化待機中はスキップ
-        }
-      }
-
-      function handleKeyDown(e) {
-        if (e.key === 'c' || e.key === 'C' || e.code === 'KeyC') {
-          toggleCameraMode();
-        }
-      }
-
-      function handlePointerDown(e) {
-        if (!useGlbCamera) return;
-        isDragging = true;
-        lastX = e.clientX;
-        lastY = e.clientY;
-      }
-
-      function handlePointerMove(e) {
-        if (!useGlbCamera || !isDragging || !glbCam || !baseQuat) return;
-        const dx = e.clientX - lastX;
-        const dy = e.clientY - lastY;
-        lastX = e.clientX;
-        lastY = e.clientY;
-
-        const sensitivity = 0.004;
-        yaw -= dx * sensitivity;
-        pitch -= dy * sensitivity;
-        pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, pitch));
-
-        try {
-          const win = frame.contentWindow;
-          const THREE = win && win.THREE;
-          if (THREE && THREE.Euler && THREE.Quaternion) {
-            const lookEuler = new THREE.Euler(pitch, yaw, 0, 'YXZ');
-            const lookQuat = new THREE.Quaternion().setFromEuler(lookEuler);
-            glbCam.quaternion.copy(baseQuat).multiply(lookQuat);
-          } else {
-            glbCam.rotation.y += -dx * sensitivity;
-            glbCam.rotation.x += -dy * sensitivity;
-          }
-        } catch (err) {
-          // スキップ
-        }
-      }
-
-      function handlePointerUp() {
-        isDragging = false;
-      }
-
-      function bindEventsToTarget(target) {
-        if (!target || target.__glbCamEventsBound) return;
-        target.__glbCamEventsBound = true;
-        target.addEventListener('keydown', handleKeyDown, true);
-        target.addEventListener('pointerdown', handlePointerDown, true);
-        target.addEventListener('pointermove', handlePointerMove, true);
-        target.addEventListener('pointerup', handlePointerUp, true);
-      }
-
-      bindEventsToTarget(window);
-      bindEventsToTarget(document);
-
-      frame.addEventListener('load', () => {
-        try {
-          const win = frame.contentWindow;
-          const doc = frame.contentDocument || (win && win.document);
-          bindEventsToTarget(win);
-          bindEventsToTarget(doc);
-        } catch (e) {
-          // クロスオリジン時は親ウィンドウ側イベントで対応
+    function collectCollidableMeshes() {
+      const meshes = [];
+      worldGroup.traverse((obj) => {
+        if (obj.isMesh && obj.visible) {
+          meshes.push(obj);
         }
       });
+      return meshes;
+    }
 
-      setInterval(() => {
-        try {
-          const win = frame.contentWindow;
-          const scene = win && (win.scene || win.__THREE_SCENE__);
-          if (!scene) return;
-          const cam = findGlbCamera(scene);
-          if (cam && !glbCam) {
-            glbCam = cam;
-            baseQuat = glbCam.quaternion.clone();
-          }
-          if (useGlbCamera && glbCam) {
-            setWorldPlacementMode(true);
-            applyCameraReference(glbCam);
-          }
-        } catch (e) {
-          // スキップ
-        }
-      }, 200);
-    })();
-  </script>
+    function stepWalkPhysics(dt) {
+      const forwardInput = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+      const strafeInput = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
 
-  <script>
-    (function ensureControlsAndEventsRemainResponsive() {
-      const frame = document.getElementById('mapFrame');
-      const uiBox = document.getElementById('ui');
+      const moveDir = new THREE.Vector3();
+      const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+      const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
 
-      if (uiBox) {
-        uiBox.style.pointerEvents = 'auto';
-        uiBox.style.zIndex = '9999';
+      moveDir.addScaledVector(forward, forwardInput);
+      moveDir.addScaledVector(right, strafeInput);
+      if (moveDir.lengthSq() > 0) moveDir.normalize();
+
+      const walkSpeed = 5.5;
+      player.vel.x = moveDir.x * walkSpeed;
+      player.vel.z = moveDir.z * walkSpeed;
+
+      if (keys.has('Space') && player.grounded) {
+        player.vel.y = 6.2;
+        player.grounded = false;
       }
 
-      window.addEventListener('message', (event) => {
-        if (!event || !event.data) return;
-        if (event.data.type === 'MAP_INPUT_EVENT' && event.data.payload) {
-          const p = event.data.payload;
-          if (p.key === 'c' || p.key === 'C' || p.code === 'KeyC') {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: p.key || 'c', code: p.code || 'KeyC', bubbles: true }));
+      player.vel.y -= 16.0 * dt;
+
+      const collidables = collectCollidableMeshes();
+
+      // 水平移動＆壁チェック
+      const horizStep = new THREE.Vector3(player.vel.x * dt, 0, player.vel.z * dt);
+      if (horizStep.lengthSq() > 0 && collidables.length > 0) {
+        const horizDir = horizStep.clone().normalize();
+        const rayOrigin = new THREE.Vector3(player.pos.x, player.pos.y - player.eyeHeight * 0.45, player.pos.z);
+        raycaster.set(rayOrigin, horizDir);
+        raycaster.far = player.radius + horizStep.length();
+        const hits = raycaster.intersectObjects(collidables, false);
+        if (hits.length > 0 && hits[0].face && Math.abs(hits[0].face.normal.y) < 0.5) {
+          const allowedDist = Math.max(0, hits[0].distance - player.radius);
+          horizStep.setLength(Math.min(horizStep.length(), allowedDist));
+        }
+      }
+      player.pos.add(horizStep);
+
+      // 垂直移動＆床レイキャスト
+      const prevY = player.pos.y;
+      player.pos.y += player.vel.y * dt;
+      player.grounded = false;
+
+      if (collidables.length > 0) {
+        const origin = new THREE.Vector3(player.pos.x, prevY + 0.35, player.pos.z);
+        raycaster.set(origin, downVec);
+        raycaster.far = Math.max(0.8, prevY - player.pos.y + player.eyeHeight + 0.45);
+        const hits = raycaster.intersectObjects(collidables, false);
+        if (hits.length > 0) {
+          const groundY = hits[0].point.y + player.eyeHeight;
+          if (player.pos.y <= groundY && player.vel.y <= 0) {
+            player.pos.y = groundY;
+            player.vel.y = 0;
+            player.grounded = true;
           }
         }
-      });
-
-      function relayPointerToFrame(e) {
-        if (!frame || !frame.contentWindow) return;
-        if (uiBox && uiBox.contains(e.target)) return;
-        try {
-          frame.contentWindow.postMessage({
-            type: 'PARENT_POINTER_EVENT',
-            eventType: e.type,
-            clientX: e.clientX,
-            clientY: e.clientY,
-            button: e.button,
-            buttons: e.buttons,
-            deltaY: e.deltaY || 0
-          }, '*');
-        } catch (_) {}
       }
 
-      ['pointerdown', 'pointermove', 'pointerup', 'wheel'].forEach((evtName) => {
-        window.addEventListener(evtName, relayPointerToFrame, { passive: true });
+      // 落下セーフティ
+      if (player.pos.y < -30) {
+        resetPlayerPosition();
+      }
+
+      walkCamera.position.copy(player.pos);
+      const euler = new THREE.Euler(player.pitch, player.yaw, 0, 'YXZ');
+      walkCamera.quaternion.setFromEuler(euler);
+    }
+
+    // ==========================================
+    // 6. UIイベント
+    // ==========================================
+    document.getElementById('btn-cam-walk').addEventListener('click', () => setCameraMode('walk'));
+    document.getElementById('btn-cam-glb').addEventListener('click', () => {
+      if (cameraMode === 'glb' && glbCameras.length > 0) {
+        glbCameraIndex = (glbCameraIndex + 1) % glbCameras.length;
+      }
+      setCameraMode('glb');
+    });
+    document.getElementById('btn-cam-overview').addEventListener('click', () => setCameraMode('overview'));
+    document.getElementById('btn-reset-pos').addEventListener('click', resetPlayerPosition);
+
+    const helmInput = document.getElementById('input-helm');
+    const helmVal = document.getElementById('val-helm');
+    helmInput.addEventListener('input', () => {
+      gimmickState.helmDeg = Number(helmInput.value);
+      helmVal.textContent = `${gimmickState.helmDeg}°`;
+    });
+
+    const telegraphLabels = { '-2': 'FULL ASTERN', '-1': 'HALF ASTERN', '0': 'STOP', '1': 'SLOW AHEAD', '2': 'HALF AHEAD', '3': 'FULL AHEAD' };
+    const teleInput = document.getElementById('input-telegraph');
+    const teleVal = document.getElementById('val-telegraph');
+    teleInput.addEventListener('input', () => {
+      gimmickState.telegraphStep = Number(teleInput.value);
+      teleVal.textContent = telegraphLabels[String(gimmickState.telegraphStep)] || String(gimmickState.telegraphStep);
+    });
+
+    const btnLights = document.getElementById('btn-lights-toggle');
+    const valLights = document.getElementById('val-lights');
+    btnLights.addEventListener('click', () => {
+      gimmickState.lightsOn = !gimmickState.lightsOn;
+      btnLights.classList.toggle('active', gimmickState.lightsOn);
+      valLights.textContent = gimmickState.lightsOn ? 'ON' : 'OFF';
+    });
+
+    function bindToggleButton(btnId, valId, keyName) {
+      const btn = document.getElementById(btnId);
+      const val = document.getElementById(valId);
+      btn.addEventListener('click', () => {
+        gimmickState[keyName] = !gimmickState[keyName];
+        btn.classList.toggle('active', gimmickState[keyName]);
+        val.textContent = gimmickState[keyName] ? 'ON' : 'OFF';
       });
-    })();
+    }
+    bindToggleButton('btn-l2', 'val-l2', 'l2');
+    bindToggleButton('btn-l3', 'val-l3', 'l3');
+    bindToggleButton('btn-l4', 'val-l4', 'l4');
+
+    // ==========================================
+    // 7. リサイズ＆描画ループ
+    // ==========================================
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      renderer.setSize(w, h);
+      walkCamera.aspect = w / h;
+      walkCamera.updateProjectionMatrix();
+      overviewCamera.aspect = w / h;
+      overviewCamera.updateProjectionMatrix();
+      for (const cam of glbCameras) {
+        cam.aspect = w / h;
+        cam.updateProjectionMatrix();
+      }
+    });
+
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+
+      stepWalkPhysics(dt);
+      applyGimmickTransforms(dt);
+
+      renderer.render(scene, activeCamera);
+    }
+
+    animate();
   </script>
 </body>
 </html>
