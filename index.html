@@ -200,7 +200,7 @@
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    const FIELD_MAP_ENGINE_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
+    const FIELD_MAP_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
 
     const FLOOR_LASER_LENGTH = 1.475; // 地面判定レーザー（カメラY基準で Y - 1.475）
     const WALL_LASER_LENGTH = 1.0;    // 壁判定レーザーの長さ（約1.0）
@@ -221,27 +221,17 @@
     const telegraphReadoutEl = document.getElementById('telegraph-readout');
     const telegraphStepsEl = document.getElementById('telegraph-steps');
 
-    const fieldMapStage = document.createElement('div');
-    fieldMapStage.id = 'field-map-stage';
-    fieldMapStage.style.position = 'absolute';
-    fieldMapStage.style.inset = '0';
-    fieldMapStage.style.width = '100%';
-    fieldMapStage.style.height = '100%';
-    fieldMapStage.style.overflow = 'hidden';
-    fieldMapStage.style.pointerEvents = 'none';
-    container.appendChild(fieldMapStage);
-
-    const fieldMapFrame = document.createElement('iframe');
-    fieldMapFrame.id = 'field-map-engine-iframe';
-    fieldMapFrame.src = FIELD_MAP_ENGINE_URL;
-    fieldMapFrame.setAttribute('allow', 'autoplay; fullscreen');
-    fieldMapFrame.style.position = 'absolute';
-    fieldMapFrame.style.inset = '0';
-    fieldMapFrame.style.width = '100%';
-    fieldMapFrame.style.height = '100%';
-    fieldMapFrame.style.border = '0';
-    fieldMapFrame.style.pointerEvents = 'none';
-    fieldMapStage.appendChild(fieldMapFrame);
+    const fieldMapIframe = document.createElement('iframe');
+    fieldMapIframe.id = 'field-map-iframe';
+    fieldMapIframe.src = FIELD_MAP_URL;
+    fieldMapIframe.setAttribute('allow', 'autoplay; fullscreen');
+    fieldMapIframe.style.position = 'absolute';
+    fieldMapIframe.style.inset = '0';
+    fieldMapIframe.style.width = '100%';
+    fieldMapIframe.style.height = '100%';
+    fieldMapIframe.style.border = '0';
+    fieldMapIframe.style.pointerEvents = 'none';
+    container.appendChild(fieldMapIframe);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -254,35 +244,6 @@
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
     container.appendChild(renderer.domElement);
-
-    function syncFieldMapViewportToCamera(cam, nowSec) {
-      if (!fieldMapFrame || !cam) return;
-      const forward = new THREE.Vector3();
-      cam.getWorldDirection(forward);
-      const yawDeg = THREE.MathUtils.radToDeg(Math.atan2(-forward.x, -forward.z));
-      const pitchDeg = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(forward.y, -1, 1)));
-      const panX = -yawDeg * 2.5;
-      const panY = pitchDeg * 2.5;
-      fieldMapFrame.style.transformOrigin = '50% 50%';
-      fieldMapFrame.style.transform = `translate3d(${panX.toFixed(2)}px, ${panY.toFixed(2)}px, 0) scale(1.12)`;
-
-      if (fieldMapFrame.contentWindow) {
-        try {
-          fieldMapFrame.contentWindow.postMessage(
-            {
-              type: 'FIELD_MAP_ENGINE_STATE',
-              url: FIELD_MAP_ENGINE_URL,
-              nowSec,
-              camera: {
-                position: cam.position.toArray(),
-                quaternion: cam.quaternion.toArray()
-              }
-            },
-            '*'
-          );
-        } catch (_) {}
-      }
-    }
 
     const scene = new THREE.Scene();
     scene.background = null;
@@ -997,8 +958,6 @@
           lastGroundY = groundY;
         }
       }
-
-      syncFieldMapViewportToCamera(activeCamera, nowSec);
     }
 
     window.addEventListener('resize', () => {
