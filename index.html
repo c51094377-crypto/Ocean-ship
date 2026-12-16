@@ -27,19 +27,6 @@
       width: 100%;
       height: 100%;
     }
-    #field-map-url-frame {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      border: 0;
-      z-index: 1;
-      pointer-events: none;
-    }
-    #canvas-container canvas {
-      position: relative;
-      z-index: 2;
-    }
     #center-dot {
       position: fixed;
       left: 50%;
@@ -188,11 +175,6 @@
   </script>
 </head>
 <body>
-  <iframe
-    id="field-map-url-frame"
-    src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.50&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.60&rays=0.65&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-    allow="fullscreen; autoplay"
-  ></iframe>
   <div id="canvas-container"></div>
   <div id="center-dot"></div>
 
@@ -218,32 +200,37 @@
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    const FIELD_MAP_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.50&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.60&rays=0.65&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
-    const fieldMapFrame = document.getElementById('field-map-url-frame');
-    let externalFieldMapWin = null;
+    const FIELD_MAP_ENGINE_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
 
-    function dispatchFieldMapUrlEngine(payload) {
-      const msg = {
-        source: 'GLB_CAMERA_WALKER',
-        type: 'FIELD_MAP_SYNC',
-        url: FIELD_MAP_URL,
-        payload
-      };
-      if (fieldMapFrame && fieldMapFrame.contentWindow) {
-        try {
-          fieldMapFrame.contentWindow.postMessage(msg, '*');
-        } catch (_) {}
-      }
-      if (externalFieldMapWin && !externalFieldMapWin.closed) {
-        try {
-          externalFieldMapWin.postMessage(msg, '*');
-        } catch (_) {}
-      }
+    function mountFieldMapEngineUrl(url) {
+      const existing = document.getElementById('field-map-engine-frame');
+      if (existing) return existing;
+
+      const iframe = document.createElement('iframe');
+      iframe.id = 'field-map-engine-frame';
+      iframe.src = url;
+      iframe.setAttribute('allow', 'autoplay; fullscreen');
+      iframe.style.position = 'fixed';
+      iframe.style.inset = '0';
+      iframe.style.width = '100%';
+      iframe.style.height = '100%';
+      iframe.style.border = '0';
+      iframe.style.zIndex = '0';
+      iframe.style.pointerEvents = 'none';
+      document.body.insertBefore(iframe, document.body.firstChild);
+      return iframe;
     }
 
-    function openFieldMapUrlDirectly() {
-      if (!externalFieldMapWin || externalFieldMapWin.closed) {
-        externalFieldMapWin = window.open(FIELD_MAP_URL, 'OceanWorldFieldMapEngine');
+    const fieldMapEngineFrame = mountFieldMapEngineUrl(FIELD_MAP_ENGINE_URL);
+
+    function postFieldMapEngineState(payload) {
+      if (fieldMapEngineFrame && fieldMapEngineFrame.contentWindow) {
+        try {
+          fieldMapEngineFrame.contentWindow.postMessage(
+            { type: 'OCEAN_WORLD_FIELD_MAP_SYNC', engineUrl: FIELD_MAP_ENGINE_URL, ...payload },
+            '*'
+          );
+        } catch (_) {}
       }
     }
 
@@ -272,9 +259,14 @@
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
+    container.style.position = 'fixed';
+    container.style.zIndex = '1';
+    container.style.pointerEvents = 'none';
+    renderer.domElement.style.pointerEvents = 'auto';
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
+    scene.background = null;
 
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
     scene.add(hemiLight);
@@ -770,7 +762,6 @@
         } else if (isCenterDotAimingAtSteeringWheelMesh()) {
           isSteeringControlActive = true;
           renderTelegraphUI();
-          openFieldMapUrlDirectly();
         }
       }
 
@@ -988,13 +979,28 @@
         }
       }
 
-      dispatchFieldMapUrlEngine({
-        time: nowSec,
-        cameraPos: activeCamera.position.toArray(),
-        cameraQuat: activeCamera.quaternion.toArray(),
-        boatPos: pilotBoatGroup ? pilotBoatGroup.position.toArray() : null,
-        telegraphStage: TELEGRAPH_STAGES[telegraphIndex],
-        steeringActive: isSteeringControlActive
+      postFieldMapEngineState({
+        nowSec,
+        telegraphIndex,
+        isSteeringControlActive,
+        cameraPos: {
+          x: activeCamera.position.x,
+          y: activeCamera.position.y,
+          z: activeCamera.position.z
+        },
+        cameraQuat: {
+          x: activeCamera.quaternion.x,
+          y: activeCamera.quaternion.y,
+          z: activeCamera.quaternion.z,
+          w: activeCamera.quaternion.w
+        },
+        boatPos: pilotBoatGroup
+          ? {
+              x: pilotBoatGroup.position.x,
+              y: pilotBoatGroup.position.y,
+              z: pilotBoatGroup.position.z
+            }
+          : null
       });
     }
 
