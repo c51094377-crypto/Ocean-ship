@@ -365,5 +365,47 @@
       }, 200);
     })();
   </script>
+
+  <script>
+    (function ensureControlsAndEventsRemainResponsive() {
+      const frame = document.getElementById('mapFrame');
+      const uiBox = document.getElementById('ui');
+
+      if (uiBox) {
+        uiBox.style.pointerEvents = 'auto';
+        uiBox.style.zIndex = '9999';
+      }
+
+      window.addEventListener('message', (event) => {
+        if (!event || !event.data) return;
+        if (event.data.type === 'MAP_INPUT_EVENT' && event.data.payload) {
+          const p = event.data.payload;
+          if (p.key === 'c' || p.key === 'C' || p.code === 'KeyC') {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: p.key || 'c', code: p.code || 'KeyC', bubbles: true }));
+          }
+        }
+      });
+
+      function relayPointerToFrame(e) {
+        if (!frame || !frame.contentWindow) return;
+        if (uiBox && uiBox.contains(e.target)) return;
+        try {
+          frame.contentWindow.postMessage({
+            type: 'PARENT_POINTER_EVENT',
+            eventType: e.type,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            button: e.button,
+            buttons: e.buttons,
+            deltaY: e.deltaY || 0
+          }, '*');
+        } catch (_) {}
+      }
+
+      ['pointerdown', 'pointermove', 'pointerup', 'wheel'].forEach((evtName) => {
+        window.addEventListener(evtName, relayPointerToFrame, { passive: true });
+      });
+    })();
+  </script>
 </body>
 </html>
