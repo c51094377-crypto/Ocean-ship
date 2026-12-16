@@ -200,47 +200,7 @@
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    const FIELD_MAP_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
-
-    function parseFieldUrlState(urlString) {
-      const parsed = new URL(urlString);
-      const rawHash = parsed.hash.startsWith('#') ? parsed.hash.slice(1) : parsed.hash;
-      const params = new URLSearchParams(rawHash);
-      const readNum = (key, def) => {
-        const val = parseFloat(params.get(key));
-        return Number.isFinite(val) ? val : def;
-      };
-      return {
-        sourceUrl: parsed.href,
-        mode: params.get('mode') || 'field',
-        q: params.get('q') || 'Auto',
-        time: readNum('time', 16.20),
-        az: readNum('az', 215),
-        mphase: readNum('mphase', 0.88),
-        stars: readNum('stars', 1.15),
-        vol: readNum('vol', 0.70),
-        atmo: readNum('atmo', 1.00),
-        cloud: readNum('cloud', 0.44),
-        cdens: readNum('cdens', 1.25),
-        cspeed: readNum('cspeed', 1.0),
-        wind: readNum('wind', 1.15),
-        wdir: readNum('wdir', 35),
-        wave: readNum('wave', 1.00),
-        chop: readNum('chop', 1.40),
-        foam: readNum('foam', 1.20),
-        clarity: readNum('clarity', 0.78),
-        rays: readNum('rays', 1.25),
-        wake: readNum('wake', 1.25),
-        wkeep: readNum('wkeep', 1.00),
-        dpr: readNum('dpr', 1.50),
-        tm: (params.get('tm') || 'aces').toLowerCase(),
-        exp: readNum('exp', 1.05),
-        fov: readNum('fov', 55.0),
-        pano: readNum('pano', 3)
-      };
-    }
-
-    const fieldUrlState = parseFieldUrlState(FIELD_MAP_URL);
+    const FIELD_MAP_ENGINE_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
 
     const FLOOR_LASER_LENGTH = 1.475; // 地面判定レーザー（カメラY基準で Y - 1.475）
     const WALL_LASER_LENGTH = 1.0;    // 壁判定レーザーの長さ（約1.0）
@@ -261,168 +221,71 @@
     const telegraphReadoutEl = document.getElementById('telegraph-readout');
     const telegraphStepsEl = document.getElementById('telegraph-steps');
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, fieldUrlState.dpr || 2));
+    const fieldMapStage = document.createElement('div');
+    fieldMapStage.id = 'field-map-stage';
+    fieldMapStage.style.position = 'absolute';
+    fieldMapStage.style.inset = '0';
+    fieldMapStage.style.width = '100%';
+    fieldMapStage.style.height = '100%';
+    fieldMapStage.style.overflow = 'hidden';
+    fieldMapStage.style.pointerEvents = 'none';
+    container.appendChild(fieldMapStage);
+
+    const fieldMapFrame = document.createElement('iframe');
+    fieldMapFrame.id = 'field-map-engine-iframe';
+    fieldMapFrame.src = FIELD_MAP_ENGINE_URL;
+    fieldMapFrame.setAttribute('allow', 'autoplay; fullscreen');
+    fieldMapFrame.style.position = 'absolute';
+    fieldMapFrame.style.inset = '0';
+    fieldMapFrame.style.width = '100%';
+    fieldMapFrame.style.height = '100%';
+    fieldMapFrame.style.border = '0';
+    fieldMapFrame.style.pointerEvents = 'none';
+    fieldMapStage.appendChild(fieldMapFrame);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = fieldUrlState.tm === 'aces'
-      ? THREE.ACESFilmicToneMapping
-      : THREE.AgXToneMapping;
-    renderer.toneMappingExposure = fieldUrlState.exp;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.domElement.style.position = 'relative';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
     container.appendChild(renderer.domElement);
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x20242c);
+    function syncFieldMapViewportToCamera(cam, nowSec) {
+      if (!fieldMapFrame || !cam) return;
+      const forward = new THREE.Vector3();
+      cam.getWorldDirection(forward);
+      const yawDeg = THREE.MathUtils.radToDeg(Math.atan2(-forward.x, -forward.z));
+      const pitchDeg = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(forward.y, -1, 1)));
+      const panX = -yawDeg * 2.5;
+      const panY = pitchDeg * 2.5;
+      fieldMapFrame.style.transformOrigin = '50% 50%';
+      fieldMapFrame.style.transform = `translate3d(${panX.toFixed(2)}px, ${panY.toFixed(2)}px, 0) scale(1.12)`;
 
-    // フィールドマップ（Ocean-World-map-engine URL状態）をシーン内の3Dフィールドとして適用
-    const fieldMapGroup = new THREE.Group();
-    fieldMapGroup.name = 'FieldMapFromURL';
-    scene.add(fieldMapGroup);
-
-    const fieldSunDir = new THREE.Vector3();
-    function applyFieldMapAtmosphere(state, elapsedSec = 0) {
-      const hour = ((state.time % 24) + 24) % 24;
-      const sunElev = Math.sin(((hour - 6) / 12) * Math.PI) * 52;
-      const phi = THREE.MathUtils.degToRad(90 - Math.max(-12, sunElev));
-      const theta = THREE.MathUtils.degToRad(state.az + elapsedSec * state.cspeed * 0.015);
-      fieldSunDir.setFromSphericalCoords(1, phi, theta).normalize();
-
-      const daylight = THREE.MathUtils.clamp((sunElev + 12) / 64, 0.12, 1.0);
-      const horizonCol = new THREE.Color(0x162d46).lerp(new THREE.Color(0x8bb8d8), daylight);
-      const zenithCol = new THREE.Color(0x07101f).lerp(new THREE.Color(0x1e568c), daylight);
-      scene.background = horizonCol.clone().lerp(zenithCol, THREE.MathUtils.clamp(state.atmo * 0.55, 0, 1));
-      scene.fog = new THREE.FogExp2(horizonCol.getHex(), Math.max(0.00015, (1.0 - state.clarity) * 0.002));
+      if (fieldMapFrame.contentWindow) {
+        try {
+          fieldMapFrame.contentWindow.postMessage(
+            {
+              type: 'FIELD_MAP_ENGINE_STATE',
+              url: FIELD_MAP_ENGINE_URL,
+              nowSec,
+              camera: {
+                position: cam.position.toArray(),
+                quaternion: cam.quaternion.toArray()
+              }
+            },
+            '*'
+          );
+        } catch (_) {}
+      }
     }
 
-    const windRad = THREE.MathUtils.degToRad(fieldUrlState.wdir);
-    const fieldUniforms = {
-      uTime: { value: 0 },
-      uSunDir: { value: new THREE.Vector3(0.4, 0.6, -0.7).normalize() },
-      uWave: { value: fieldUrlState.wave },
-      uChop: { value: fieldUrlState.chop },
-      uFoam: { value: fieldUrlState.foam },
-      uWind: { value: fieldUrlState.wind },
-      uWindDir: { value: new THREE.Vector2(Math.cos(windRad), Math.sin(windRad)).normalize() },
-      uClarity: { value: fieldUrlState.clarity },
-      uRays: { value: fieldUrlState.rays },
-      uWake: { value: fieldUrlState.wake },
-      uWkeep: { value: fieldUrlState.wkeep },
-      uCloud: { value: fieldUrlState.cloud },
-      uCdens: { value: fieldUrlState.cdens },
-      uVol: { value: fieldUrlState.vol },
-      uAtmo: { value: fieldUrlState.atmo },
-      uStars: { value: fieldUrlState.stars },
-      uMphase: { value: fieldUrlState.mphase },
-      uPano: { value: fieldUrlState.pano }
-    };
-
-    const fieldSeaGeometry = new THREE.PlaneGeometry(6000, 6000, 180, 180);
-    fieldSeaGeometry.rotateX(-Math.PI / 2);
-    const fieldSeaMaterial = new THREE.ShaderMaterial({
-      uniforms: fieldUniforms,
-      vertexShader: /* glsl */ `
-        uniform float uTime;
-        uniform float uWave;
-        uniform float uChop;
-        uniform float uWind;
-        uniform vec2 uWindDir;
-        varying vec3 vWorldPos;
-        varying float vCrest;
-
-        float calcFieldWave(vec2 xz, float t) {
-          float w1 = sin(dot(xz, uWindDir) * 0.032 + t * (0.85 + uWind * 0.45));
-          float w2 = sin(dot(xz, vec2(-uWindDir.y, uWindDir.x)) * 0.058 - t * (1.15 + uChop * 0.55));
-          float w3 = cos(length(xz) * 0.015 - t * 0.65);
-          return (w1 * 0.55 + w2 * 0.30 + w3 * 0.15) * uWave * 0.6;
-        }
-
-        void main() {
-          vec4 worldPos = modelMatrix * vec4(position, 1.0);
-          float h = calcFieldWave(worldPos.xz, uTime);
-          worldPos.y += h;
-          vCrest = clamp(h / max(0.2, uWave * 0.6), -1.0, 1.0);
-          vWorldPos = worldPos.xyz;
-          gl_Position = projectionMatrix * viewMatrix * worldPos;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform float uTime;
-        uniform vec3 uSunDir;
-        uniform float uWave;
-        uniform float uChop;
-        uniform float uFoam;
-        uniform float uWind;
-        uniform vec2 uWindDir;
-        uniform float uClarity;
-        uniform float uRays;
-        uniform float uWake;
-        uniform float uWkeep;
-        uniform float uCloud;
-        uniform float uCdens;
-        uniform float uVol;
-        uniform float uAtmo;
-        uniform float uStars;
-        uniform float uMphase;
-        varying vec3 vWorldPos;
-        varying float vCrest;
-
-        void main() {
-          vec2 p = vWorldPos.xz;
-          float d = 0.4;
-          float gx = sin(dot(p + vec2(d, 0.0), uWindDir) * 0.13 + uTime * (1.2 + uWind))
-                   - sin(dot(p - vec2(d, 0.0), uWindDir) * 0.13 + uTime * (1.2 + uWind));
-          float gz = sin(dot(p + vec2(0.0, d), uWindDir) * 0.18 + uTime * (1.5 + uChop))
-                   - sin(dot(p - vec2(0.0, d), uWindDir) * 0.18 + uTime * (1.5 + uChop));
-          vec3 n = normalize(vec3(-gx * 0.42 * uChop, 1.0, -gz * 0.42 * uChop));
-
-          vec3 v = normalize(cameraPosition - vWorldPos);
-          float fresnel = pow(1.0 - max(dot(v, n), 0.0), 4.0);
-
-          vec3 abyss = mix(vec3(0.012, 0.048, 0.095), vec3(0.025, 0.13, 0.22), uClarity);
-          vec3 crestCol = vec3(0.05, 0.26, 0.36);
-          vec3 baseWater = mix(abyss, crestCol, clamp(vCrest * 0.5 + 0.5, 0.0, 1.0) * uClarity);
-
-          vec3 sunTint = vec3(1.0, 0.85, 0.65) * (0.65 + uAtmo * 0.65);
-          vec3 hVec = normalize(normalize(uSunDir) + v);
-          float spec = pow(max(dot(n, hVec), 0.0), 128.0) * (1.1 + uRays * 1.5);
-
-          float ripple = sin(dot(p, uWindDir) * 0.42 + uTime * 2.1) * cos(p.y * 0.35 - uTime * 1.6);
-          float foam = smoothstep(0.42, 0.9, ripple + vCrest * 0.45) * uFoam * 0.55;
-          float wake = exp(-abs(p.x) * 0.07 * max(0.25, uWkeep)) * 0.12 * uWake;
-
-          vec3 envSky = mix(vec3(0.16, 0.32, 0.5), vec3(0.7, 0.84, 0.96), clamp(uCloud * uCdens * 0.5 + uVol * 0.2, 0.0, 1.0));
-          vec3 color = mix(baseWater, envSky, clamp(fresnel * 0.85, 0.0, 0.92));
-          color += sunTint * spec;
-          color = mix(color, vec3(0.92, 0.96, 1.0), clamp(foam + wake, 0.0, 0.95));
-          color *= (0.85 + uStars * 0.04 + uMphase * 0.06);
-
-          gl_FragColor = vec4(color, 1.0);
-        }
-      `
-    });
-    const fieldSeaMesh = new THREE.Mesh(fieldSeaGeometry, fieldSeaMaterial);
-    fieldSeaMesh.name = 'FieldMapOceanPlane';
-    fieldSeaMesh.position.y = -2.0;
-    fieldMapGroup.add(fieldSeaMesh);
-
-    const fieldMapAdapter = {
-      url: fieldUrlState.sourceUrl,
-      state: fieldUrlState,
-      applyToScene(elapsedSec, cam, boat) {
-        applyFieldMapAtmosphere(this.state, elapsedSec);
-        fieldUniforms.uTime.value = elapsedSec;
-        fieldUniforms.uSunDir.value.copy(fieldSunDir);
-        if (cam && cam.isPerspectiveCamera && Math.abs(cam.fov - this.state.fov) > 0.01) {
-          cam.fov = this.state.fov;
-          cam.updateProjectionMatrix();
-        }
-        return {
-          url: this.url,
-          mode: this.state.mode,
-          boatPos: boat ? boat.position.clone() : null
-        };
-      }
-    };
+    const scene = new THREE.Scene();
+    scene.background = null;
 
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
     scene.add(hemiLight);
@@ -432,7 +295,7 @@
     scene.add(dirLight);
 
     const fallbackCamera = new THREE.PerspectiveCamera(
-      fieldUrlState.fov || 70,
+      70,
       window.innerWidth / window.innerHeight,
       0.05,
       1000
@@ -1135,7 +998,7 @@
         }
       }
 
-      fieldMapAdapter.applyToScene(nowSec, activeCamera, pilotBoatGroup);
+      syncFieldMapViewportToCamera(activeCamera, nowSec);
     }
 
     window.addEventListener('resize', () => {
