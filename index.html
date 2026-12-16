@@ -163,6 +163,16 @@
       text-align: center;
       margin-top: 6px;
     }
+    #ocean-url-source-frame {
+      position: fixed;
+      left: -9999px;
+      top: -9999px;
+      width: 1280px;
+      height: 720px;
+      border: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
   </style>
 
   <script type="importmap">
@@ -177,6 +187,7 @@
 <body>
   <div id="canvas-container"></div>
   <div id="center-dot"></div>
+  <iframe id="ocean-url-source-frame" title="Ocean URL Source"></iframe>
 
   <div id="hud">
     <div class="panel">
@@ -218,6 +229,7 @@
     const statusEl = document.getElementById('status');
     const telegraphReadoutEl = document.getElementById('telegraph-readout');
     const telegraphStepsEl = document.getElementById('telegraph-steps');
+    const oceanUrlFrameEl = document.getElementById('ocean-url-source-frame');
 
     const OCEAN_CONFIG_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
 
@@ -299,6 +311,9 @@
     }
 
     const oceanUrlParams = parseOceanUrlParams(OCEAN_CONFIG_URL);
+    if (oceanUrlFrameEl) {
+      oceanUrlFrameEl.src = OCEAN_CONFIG_URL;
+    }
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, oceanUrlParams.dpr));
@@ -316,14 +331,103 @@
     worldSpaceGroup.name = 'unified_world_space';
     scene.add(worldSpaceGroup);
 
-    const urlRenderTarget = {
-      url: OCEAN_CONFIG_URL,
-      params: oceanUrlParams,
-      currentTimeSec: 0
-    };
+    // 板（PlaneGeometry）に指定URLの海を描画するテクスチャ＆メッシュ
+    const oceanBoardCanvas = document.createElement('canvas');
+    oceanBoardCanvas.width = 512;
+    oceanBoardCanvas.height = 512;
+    const oceanBoardCtx = oceanBoardCanvas.getContext('2d');
+    const oceanBoardTexture = new THREE.CanvasTexture(oceanBoardCanvas);
+    oceanBoardTexture.colorSpace = THREE.SRGBColorSpace;
+    oceanBoardTexture.wrapS = THREE.RepeatWrapping;
+    oceanBoardTexture.wrapT = THREE.RepeatWrapping;
+
+    const oceanBoardGeo = new THREE.PlaneGeometry(4000, 4000, 128, 128);
+    oceanBoardGeo.rotateX(-Math.PI / 2);
+    const oceanBoardBasePos = new Float32Array(oceanBoardGeo.attributes.position.array);
+    const oceanBoardMat = new THREE.MeshBasicMaterial({
+      map: oceanBoardTexture,
+      side: THREE.DoubleSide
+    });
+    const oceanBoardMesh = new THREE.Mesh(oceanBoardGeo, oceanBoardMat);
+    oceanBoardMesh.name = 'ocean_url_board_mesh';
+    oceanBoardMesh.position.y = 0;
+    worldSpaceGroup.add(oceanBoardMesh);
+
+    const wdirRad = THREE.MathUtils.degToRad(oceanUrlParams.wdir);
+    const windDirX = Math.sin(wdirRad);
+    const windDirZ = Math.cos(wdirRad);
+
+    function renderOceanUrlToBoard(nowSec) {
+      if (!oceanBoardCtx) return;
+      const w = oceanBoardCanvas.width;
+      const h = oceanBoardCanvas.height;
+
+      const dayFactor = 1.0 - Math.min(1.0, Math.abs(oceanUrlParams.time - 14.0) / 8.0);
+      const deepHue = 205;
+      const deepSat = Math.round(THREE.MathUtils.clamp(62 + oceanUrlParams.foam * 10, 45, 90));
+      const deepLight = Math.round(
+        THREE.MathUtils.clamp((10 + oceanUrlParams.clarity * 18) * (0.55 + 0.55 * dayFactor), 6, 38)
+      );
+      const midLight = Math.round(
+        THREE.MathUtils.clamp(deepLight + 12 + oceanUrlParams.rays * 5, 14, 52)
+      );
+
+      const grad = oceanBoardCtx.createLinearGradient(0, 0, w, h);
+      grad.addColorStop(0, `hsl(${deepHue}, ${deepSat}%, ${deepLight}%)`);
+      grad.addColorStop(0.5, `hsl(${deepHue + 4}, ${Math.max(30, deepSat - 8)}%, ${midLight}%)`);
+      grad.addColorStop(1, `hsl(${deepHue - 4}, ${deepSat}%, ${Math.max(5, deepLight - 3)}%)`);
+      oceanBoardCtx.fillStyle = grad;
+      oceanBoardCtx.fillRect(0, 0, w, h);
+
+      const speed = 28 * oceanUrlParams.cspeed * Math.max(0.4, oceanUrlParams.wind);
+      const shiftX = Math.cos(wdirRad) * nowSec * speed;
+      const shiftY = Math.sin(wdirRad) * nowSec * speed;
+      const streakCount = Math.max(12, Math.round(24 * oceanUrlParams.chop));
+      const foamAlpha = THREE.MathUtils.clamp(0.14 * oceanUrlParams.foam, 0.04, 0.55);
+
+      oceanBoardCtx.save();
+      oceanBoardCtx.translate(w / 2, h / 2);
+      oceanBoardCtx.rotate(wdirRad);
+      oceanBoardCtx.strokeStyle = `hsla(195, 45%, 82%, ${foamAlpha})`;
+      oceanBoardCtx.lineWidth = Math.max(1, 2.2 * oceanUrlParams.wave * oceanUrlParams.vol);
+
+      for (let i = -streakCount; i <= streakCount; i++) {
+        const yBase = ((i * (h / streakCount) + shiftY) % h + h) % h - h / 2;
+        oceanBoardCtx.beginPath();
+        for (let x = -w; x <= w; x += 32) {
+          const waveOffset =
+            Math.sin((x + shiftX) * 0.025 + i * 0.7) * (8 * oceanUrlParams.wave * oceanUrlParams.vol) +
+            Math.cos((x - shiftX) * 0.06 - nowSec * 2.2) * (3.5 * oceanUrlParams.chop);
+          const py = yBase + waveOffset;
+          if (x === -w) oceanBoardCtx.moveTo(x, py);
+          else oceanBoardCtx.lineTo(x, py);
+        }
+        oceanBoardCtx.stroke();
+      }
+      oceanBoardCtx.restore();
+
+      const posAttr = oceanBoardGeo.attributes.position;
+      const dispAmp = Math.max(0.15, oceanUrlParams.vol * oceanUrlParams.wave * 1.1);
+      const chopDisp = dispAmp * 0.3 * oceanUrlParams.chop;
+      const waveSpeed = 1.2 * oceanUrlParams.cspeed * Math.max(0.4, oceanUrlParams.wind);
+      for (let i = 0; i < posAttr.count; i++) {
+        const bx = oceanBoardBasePos[i * 3];
+        const bz = oceanBoardBasePos[i * 3 + 2];
+        const along = bx * windDirX + bz * windDirZ;
+        const cross = -bx * windDirZ + bz * windDirX;
+        const yVal =
+          Math.sin(along * 0.035 - nowSec * waveSpeed) * dispAmp * 0.7 +
+          Math.cos(cross * 0.045 + nowSec * waveSpeed * 0.8) * dispAmp * 0.3 +
+          Math.sin((along + cross) * 0.08 - nowSec * waveSpeed * 1.6) * chopDisp;
+        posAttr.setY(i, yVal);
+      }
+      posAttr.needsUpdate = true;
+      oceanBoardGeo.computeVertexNormals();
+      oceanBoardTexture.needsUpdate = true;
+    }
 
     function updateOceanMapField(nowSec) {
-      urlRenderTarget.currentTimeSec = nowSec;
+      renderOceanUrlToBoard(nowSec);
     }
 
     const glbWorldGroup = new THREE.Group();
