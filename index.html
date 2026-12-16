@@ -230,121 +230,6 @@
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x20242c);
 
-    // 中央中継地点：GLB送信とURL送信の両方を受信し、同じ1つのThree.jsシーンで描画
-    const relayHub = {
-      targetUrl: 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=field&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3',
-      channel: new BroadcastChannel('glb_url_threejs_relay_channel'),
-      urlGroup: new THREE.Group(),
-      glbGroup: new THREE.Group(),
-      urlParams: {},
-      receivedGlb: null,
-      receivedUrl: null,
-      urlSentCount: 0,
-      urlReceivedCount: 0,
-      glbSentCount: 0,
-      glbReceivedCount: 0,
-      init() {
-        this.urlGroup.name = 'relay_url_layer';
-        this.glbGroup.name = 'relay_glb_layer';
-        scene.add(this.urlGroup);
-        scene.add(this.glbGroup);
-        this.buildUrlFieldInScene(this.targetUrl);
-        this.channel.addEventListener('message', (ev) => {
-          const data = ev?.data;
-          if (!data || typeof data !== 'object') return;
-          if (data.type === 'SEND_URL' && typeof data.url === 'string') {
-            this.receiveUrlPayload(data.url);
-          } else if (data.type === 'SEND_GLB' && data.glbScene) {
-            this.receiveGlbPayload(data.glbScene);
-          }
-        });
-        window.addEventListener('message', (ev) => {
-          const data = ev?.data;
-          if (!data || typeof data !== 'object') return;
-          if (data.type === 'SEND_URL' && typeof data.url === 'string') {
-            this.receiveUrlPayload(data.url);
-          } else if (data.type === 'SEND_GLB' && data.glbScene) {
-            this.receiveGlbPayload(data.glbScene);
-          }
-        });
-      },
-      parseUrlFragment(rawUrl) {
-        const u = new URL(rawUrl);
-        const hash = u.hash.startsWith('#') ? u.hash.slice(1) : u.hash;
-        const sp = new URLSearchParams(hash);
-        const obj = {};
-        for (const [k, v] of sp.entries()) {
-          const num = Number(v);
-          obj[k] = Number.isFinite(num) && v.trim() !== '' ? num : v;
-        }
-        return obj;
-      },
-      buildUrlFieldInScene(rawUrl) {
-        this.urlParams = this.parseUrlFragment(rawUrl);
-        while (this.urlGroup.children.length > 0) {
-          this.urlGroup.remove(this.urlGroup.children[0]);
-        }
-        const waveScale = typeof this.urlParams.wave === 'number' ? this.urlParams.wave : 1.0;
-        const clarityVal = typeof this.urlParams.clarity === 'number' ? this.urlParams.clarity : 0.78;
-        const fieldGeo = new THREE.PlaneGeometry(2000, 2000, 128, 128);
-        fieldGeo.rotateX(-Math.PI / 2);
-        const pos = fieldGeo.attributes.position;
-        for (let i = 0; i < pos.count; i++) {
-          const x = pos.getX(i);
-          const z = pos.getZ(i);
-          const h = (Math.sin(x * 0.04) * Math.cos(z * 0.04)) * 0.45 * waveScale;
-          pos.setY(i, h);
-        }
-        fieldGeo.computeVertexNormals();
-        const fieldMat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color().setHSL(0.56, 0.68, THREE.MathUtils.clamp(0.18 + clarityVal * 0.2, 0.1, 0.55)),
-          roughness: 0.25,
-          metalness: 0.65
-        });
-        const fieldMesh = new THREE.Mesh(fieldGeo, fieldMat);
-        fieldMesh.name = 'url_field_mesh';
-        fieldMesh.position.y = -2.0;
-        this.urlGroup.add(fieldMesh);
-      },
-      sendUrl(rawUrl) {
-        this.urlSentCount += 1;
-        this.receivedUrl = rawUrl;
-        this.buildUrlFieldInScene(rawUrl);
-        this.channel.postMessage({ type: 'SEND_URL', url: rawUrl, sentCount: this.urlSentCount });
-        window.postMessage({ type: 'SEND_URL', url: rawUrl, sentCount: this.urlSentCount }, '*');
-      },
-      sendGlb(glbObject3D) {
-        this.glbSentCount += 1;
-        this.receivedGlb = glbObject3D;
-        while (this.glbGroup.children.length > 0) {
-          this.glbGroup.remove(this.glbGroup.children[0]);
-        }
-        if (glbObject3D) {
-          this.glbGroup.add(glbObject3D);
-        }
-        this.channel.postMessage({ type: 'SEND_GLB', glbScene: glbObject3D ? glbObject3D.name || 'glb_model' : null, sentCount: this.glbSentCount });
-        window.postMessage({ type: 'SEND_GLB', glbScene: glbObject3D ? glbObject3D.name || 'glb_model' : null, sentCount: this.glbSentCount }, '*');
-      },
-      receiveUrlPayload(rawUrl) {
-        this.urlReceivedCount += 1;
-        this.receivedUrl = rawUrl;
-        this.buildUrlFieldInScene(rawUrl);
-      },
-      receiveGlbPayload(glbObject3D) {
-        this.glbReceivedCount += 1;
-        this.receivedGlb = glbObject3D;
-      },
-      update(nowSec) {
-        const cspeed = typeof this.urlParams.cspeed === 'number' ? this.urlParams.cspeed : 1.0;
-        const fieldMesh = this.urlGroup.getObjectByName('url_field_mesh');
-        if (fieldMesh) {
-          fieldMesh.position.y = -2.0 + Math.sin(nowSec * 1.4 * cspeed) * 0.08;
-        }
-      }
-    };
-    relayHub.init();
-    relayHub.sendUrl(relayHub.targetUrl);
-
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
     scene.add(hemiLight);
 
@@ -742,7 +627,7 @@
         }
 
         currentModel = gltf.scene;
-        relayHub.sendGlb(currentModel);
+        scene.add(currentModel);
         currentModel.updateMatrixWorld(true);
 
         setupSteeringWheel(currentModel);
@@ -983,7 +868,6 @@
       applyPartRotations(dt);
       applySteeringWheelRotation(dt);
       updateLightPositionsAndVisibility(nowSec);
-      relayHub.update(nowSec);
 
       activeCamera.getWorldDirection(forwardVec);
       forwardVec.y = 0;
