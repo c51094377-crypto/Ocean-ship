@@ -2,1196 +2,496 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>GLB Camera Walker</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GLB World Engine (Ocean World Integrated)</title>
   <style>
-    * {
-      box-sizing: border-box;
+    html, body {
       margin: 0;
       padding: 0;
-    }
-    html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #111;
-      color: #fff;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      touch-action: none;
-      user-select: none;
-      -webkit-user-select: none;
-    }
-    #canvas-container {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-    }
-    #center-dot {
-      position: fixed;
-      left: 50%;
-      top: 50%;
-      width: 6px;
-      height: 6px;
-      margin-left: -3px;
-      margin-top: -3px;
-      border-radius: 50%;
-      background: rgba(255, 255, 255, 0.92);
-      box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.65);
-      z-index: 12;
-      pointer-events: none;
+      background: #061018;
+      color: #eef6ff;
+      font-family: sans-serif;
     }
     #hud {
       position: fixed;
       top: 12px;
       left: 12px;
       z-index: 10;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      max-width: calc(100vw - 24px);
-      pointer-events: none;
-    }
-    .panel {
-      pointer-events: auto;
-      background: rgba(15, 18, 24, 0.78);
-      backdrop-filter: blur(8px);
+      background: rgba(8, 18, 28, 0.72);
       border: 1px solid rgba(255, 255, 255, 0.16);
-      border-radius: 10px;
+      border-radius: 8px;
       padding: 10px 12px;
+      font-size: 12px;
+      line-height: 1.5;
+      max-width: 340px;
     }
-    .row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 6px;
-    }
-    label.file-btn {
+    #hud label, #hud button {
       display: inline-block;
-      background: #2563eb;
-      color: #fff;
-      padding: 7px 12px;
-      border-radius: 7px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    label.file-btn:active {
-      background: #1d4ed8;
-    }
-    #glb-input {
-      display: none;
-    }
-    #status {
-      font-size: 12px;
-      line-height: 1.45;
-      color: #e5e7eb;
-      white-space: pre-line;
-    }
-    .hint {
-      font-size: 11px;
-      color: #9ca3af;
-      margin-top: 4px;
-    }
-    #telegraph-ui {
-      position: fixed;
-      right: 14px;
-      bottom: 14px;
-      z-index: 11;
-      width: 176px;
-      background: rgba(14, 18, 25, 0.88);
-      backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      border-radius: 12px;
-      padding: 10px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-      pointer-events: none;
-    }
-    .telegraph-title {
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
-      color: #9ca3af;
-      text-align: center;
-      margin-bottom: 6px;
-    }
-    .telegraph-readout {
-      font-size: 12px;
-      font-weight: 700;
-      text-align: center;
-      padding: 4px 6px;
-      border-radius: 6px;
-      background: rgba(255, 255, 255, 0.07);
-      margin-bottom: 8px;
-      color: #f9fafb;
-    }
-    .telegraph-steps {
-      display: flex;
-      flex-direction: column;
-      gap: 3px;
-    }
-    .telegraph-step {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      font-size: 10px;
-      font-weight: 600;
-      padding: 3px 6px;
-      border-radius: 5px;
-      background: rgba(255, 255, 255, 0.04);
-      color: #9ca3af;
-      border: 1px solid transparent;
-    }
-    .telegraph-step.ahead {
-      color: #6ee7b7;
-    }
-    .telegraph-step.stop {
-      color: #fde68a;
-    }
-    .telegraph-step.astern {
-      color: #fca5a5;
-    }
-    .telegraph-step.active {
-      background: rgba(37, 99, 235, 0.35);
-      border-color: rgba(96, 165, 250, 0.85);
-      color: #ffffff;
-    }
-    .telegraph-hint {
-      font-size: 10px;
-      color: #9ca3af;
-      text-align: center;
       margin-top: 6px;
+      margin-right: 6px;
     }
-    #ocean-url-source-frame {
-      position: fixed;
-      left: -9999px;
-      top: -9999px;
-      width: 1280px;
-      height: 720px;
-      border: 0;
-      opacity: 0;
-      pointer-events: none;
+    #model-list {
+      margin-top: 8px;
+      padding-left: 16px;
+      max-height: 140px;
+      overflow-y: auto;
     }
   </style>
-
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
       }
     }
   </script>
 </head>
 <body>
-  <div id="canvas-container"></div>
-  <div id="center-dot"></div>
-  <iframe id="ocean-url-source-frame" title="Ocean URL Source"></iframe>
-
   <div id="hud">
-    <div class="panel">
-      <div class="row">
-        <label class="file-btn" for="glb-input">GLBファイルを選択</label>
-        <input id="glb-input" type="file" accept=".glb,model/gltf-binary" />
-      </div>
-      <div id="status">GLBファイルを選択してください。</div>
-      <div class="hint">移動: WASD / 矢印キー ｜ ジャンプ: Space(高さ約1.0) ｜ 視点: 指ドラッグ ｜ 1/2: モード切替(Q/E: L2旋回, R/F: L3/L4回転) ｜ 3/4: ライト切替 ｜ 5: 青色灯点滅</div>
+    <div><strong>GLB World Engine</strong>（Ocean World 統合空間）</div>
+    <label>
+      GLB追加:
+      <input id="glb-input" type="file" accept=".glb" multiple />
+    </label>
+    <div>
+      <button id="reset-cam-btn" type="button">カメラ初期化</button>
+      <button id="clear-models-btn" type="button">GLB全削除</button>
     </div>
-  </div>
-
-  <div id="telegraph-ui">
-    <div class="telegraph-title">ENGINE TELEGRAPH</div>
-    <div id="telegraph-readout" class="telegraph-readout">STOP (0.0)</div>
-    <div id="telegraph-steps" class="telegraph-steps"></div>
-    <div class="telegraph-hint">W: 増速/前進 ｜ S: 減速/後進</div>
+    <ul id="model-list"></ul>
   </div>
 
   <script type="module">
     import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    const FLOOR_LASER_LENGTH = 1.475; // 地面判定レーザー（カメラY基準で Y - 1.475）
-    const WALL_LASER_LENGTH = 1.0;    // 壁判定レーザーの長さ（約1.0）
-    const GRAVITY = -24.0;
-    const JUMP_HEIGHT = 1.0;          // 跳躍の高さ（約1.0）
-    const JUMP_VELOCITY = Math.sqrt(2 * Math.abs(GRAVITY) * JUMP_HEIGHT);
-    const MOVE_SPEED = 3.0;
-    const LOOK_SENSITIVITY = 0.0045;
-    const BODY_CLEARANCE = 0.35;
-    const STEP_CLIMB_HEIGHT = 0.45;   // そのまま歩いて登れる低い段差の高さ上限
-
-    // 目線高さ(0)から腰・膝付近までの壁判定オフセット
-    const WALL_HEIGHT_OFFSETS = [0, -0.35, -0.7, -1.0];
-
-    const container = document.getElementById('canvas-container');
-    const fileInput = document.getElementById('glb-input');
-    const statusEl = document.getElementById('status');
-    const telegraphReadoutEl = document.getElementById('telegraph-readout');
-    const telegraphStepsEl = document.getElementById('telegraph-steps');
-    const oceanUrlFrameEl = document.getElementById('ocean-url-source-frame');
-
-    const OCEAN_CONFIG_URL = 'https://c51094377-crypto.github.io/Ocean-World-map-engine/#mode=world&q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
-
-    function parseNumParam(sp, key, fallback) {
-      const raw = sp.get(key);
-      if (raw === null || raw.trim() === '') return fallback;
-      const n = Number(raw);
-      return Number.isFinite(n) ? n : fallback;
-    }
-
-    function parseOceanUrlParams(rawUrl) {
-      const u = new URL(rawUrl);
-      const hashStr = u.hash && u.hash.length > 1 ? u.hash.slice(1) : '';
-      const sp = new URLSearchParams(hashStr || u.search.slice(1));
-      const mode = sp.get('mode') || 'world';
-      const q = sp.get('q') || 'Auto';
-      const time = parseNumParam(sp, 'time', 16.20);
-      const az = parseNumParam(sp, 'az', 215);
-      const mphase = parseNumParam(sp, 'mphase', 0.88);
-      const stars = parseNumParam(sp, 'stars', 1.15);
-      const vol = parseNumParam(sp, 'vol', 0.70);
-      const atmo = parseNumParam(sp, 'atmo', 1.00);
-      const cloud = parseNumParam(sp, 'cloud', 0.44);
-      const cdens = parseNumParam(sp, 'cdens', 1.25);
-      const cspeed = parseNumParam(sp, 'cspeed', 1.0);
-      const wind = parseNumParam(sp, 'wind', 1.15);
-      const wdir = parseNumParam(sp, 'wdir', 35);
-      const wave = parseNumParam(sp, 'wave', 1.00);
-      const chop = parseNumParam(sp, 'chop', 1.40);
-      const foam = parseNumParam(sp, 'foam', 1.20);
-      const clarity = parseNumParam(sp, 'clarity', 0.78);
-      const rays = parseNumParam(sp, 'rays', 1.25);
-      const wake = parseNumParam(sp, 'wake', 1.25);
-      const wkeep = parseNumParam(sp, 'wkeep', 1.00);
-      const dpr = parseNumParam(sp, 'dpr', 1.50);
-      const tm = sp.get('tm') || 'aces';
-      const exp = parseNumParam(sp, 'exp', 1.05);
-      const fov = parseNumParam(sp, 'fov', 55.0);
-      const pano = parseNumParam(sp, 'pano', 3);
-      const cameraPos = new THREE.Vector3(
-        parseNumParam(sp, 'cx', 0.00),
-        parseNumParam(sp, 'cy', 11.00),
-        parseNumParam(sp, 'cz', 40.00)
-      );
-      const targetPos = new THREE.Vector3(
-        parseNumParam(sp, 'tx', 0.00),
-        parseNumParam(sp, 'ty', 2.50),
-        parseNumParam(sp, 'tz', 0.00)
-      );
-      return {
-        mode,
-        q,
-        time,
-        az,
-        mphase,
-        stars,
-        vol,
-        atmo,
-        cloud,
-        cdens,
-        cspeed,
-        wind,
-        wdir,
-        wave,
-        chop,
-        foam,
-        clarity,
-        rays,
-        wake,
-        wkeep,
-        dpr,
-        tm,
-        exp,
-        fov,
-        pano,
-        cameraPos,
-        targetPos
-      };
-    }
-
-    const oceanUrlParams = parseOceanUrlParams(OCEAN_CONFIG_URL);
-    if (oceanUrlFrameEl) {
-      oceanUrlFrameEl.src = OCEAN_CONFIG_URL;
-    }
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, oceanUrlParams.dpr));
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping =
-      oceanUrlParams.tm === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-    renderer.toneMappingExposure = oceanUrlParams.exp;
-    container.appendChild(renderer.domElement);
-
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x20242c);
-
-    const worldSpaceGroup = new THREE.Group();
-    worldSpaceGroup.name = 'unified_world_space';
-    scene.add(worldSpaceGroup);
-
-    // 「描画版」メッシュに指定URLの海を描画するテクスチャ＆メッシュ
-    const oceanBoardCanvas = document.createElement('canvas');
-    oceanBoardCanvas.width = 512;
-    oceanBoardCanvas.height = 512;
-    const oceanBoardCtx = oceanBoardCanvas.getContext('2d');
-    const oceanBoardTexture = new THREE.CanvasTexture(oceanBoardCanvas);
-    oceanBoardTexture.colorSpace = THREE.SRGBColorSpace;
-    oceanBoardTexture.wrapS = THREE.RepeatWrapping;
-    oceanBoardTexture.wrapT = THREE.RepeatWrapping;
-
-    const oceanBoardGeo = new THREE.PlaneGeometry(4000, 4000, 128, 128);
-    oceanBoardGeo.rotateX(-Math.PI / 2);
-    const oceanBoardBasePos = new Float32Array(oceanBoardGeo.attributes.position.array);
-    const oceanBoardMat = new THREE.MeshBasicMaterial({
-      map: oceanBoardTexture,
-      side: THREE.DoubleSide
-    });
-    const oceanBoardMesh = new THREE.Mesh(oceanBoardGeo, oceanBoardMat);
-    oceanBoardMesh.name = '描画版';
-    oceanBoardMesh.position.y = 0;
-    worldSpaceGroup.add(oceanBoardMesh);
-
-    const wdirRad = THREE.MathUtils.degToRad(oceanUrlParams.wdir);
-    const windDirX = Math.sin(wdirRad);
-    const windDirZ = Math.cos(wdirRad);
-
-    function tryDrawIframeIntoBoard() {
-      if (!oceanBoardCtx || !oceanUrlFrameEl) return false;
-      try {
-        const frameWin = oceanUrlFrameEl.contentWindow;
-        const frameDoc = oceanUrlFrameEl.contentDocument;
-        if (!frameWin || !frameDoc) return false;
-        const frameCanvas = frameDoc.querySelector('canvas');
-        if (!frameCanvas) return false;
-        oceanBoardCtx.drawImage(frameCanvas, 0, 0, oceanBoardCanvas.width, oceanBoardCanvas.height);
-        return true;
-      } catch (_err) {
-        return false;
-      }
-    }
-
-    function renderOceanUrlToBoard(nowSec) {
-      if (!oceanBoardCtx) return;
-      const w = oceanBoardCanvas.width;
-      const h = oceanBoardCanvas.height;
-
-      const drewFrameCanvas = tryDrawIframeIntoBoard();
-      if (!drewFrameCanvas) {
-        const dayFactor = 1.0 - Math.min(1.0, Math.abs(oceanUrlParams.time - 14.0) / 8.0);
-        const deepHue = 205;
-        const deepSat = Math.round(THREE.MathUtils.clamp(62 + oceanUrlParams.foam * 10, 45, 90));
-        const deepLight = Math.round(
-          THREE.MathUtils.clamp((10 + oceanUrlParams.clarity * 18) * (0.55 + 0.55 * dayFactor), 6, 38)
-        );
-        const midLight = Math.round(
-          THREE.MathUtils.clamp(deepLight + 12 + oceanUrlParams.rays * 5, 14, 52)
-        );
-
-        const grad = oceanBoardCtx.createLinearGradient(0, 0, w, h);
-        grad.addColorStop(0, `hsl(${deepHue}, ${deepSat}%, ${deepLight}%)`);
-        grad.addColorStop(0.5, `hsl(${deepHue + 4}, ${Math.max(30, deepSat - 8)}%, ${midLight}%)`);
-        grad.addColorStop(1, `hsl(${deepHue - 4}, ${deepSat}%, ${Math.max(5, deepLight - 3)}%)`);
-        oceanBoardCtx.fillStyle = grad;
-        oceanBoardCtx.fillRect(0, 0, w, h);
-
-        const speed = 28 * oceanUrlParams.cspeed * Math.max(0.4, oceanUrlParams.wind);
-        const shiftX = Math.cos(wdirRad) * nowSec * speed;
-        const shiftY = Math.sin(wdirRad) * nowSec * speed;
-        const streakCount = Math.max(12, Math.round(24 * oceanUrlParams.chop));
-        const foamAlpha = THREE.MathUtils.clamp(0.14 * oceanUrlParams.foam, 0.04, 0.55);
-
-        oceanBoardCtx.save();
-        oceanBoardCtx.translate(w / 2, h / 2);
-        oceanBoardCtx.rotate(wdirRad);
-        oceanBoardCtx.strokeStyle = `hsla(195, 45%, 82%, ${foamAlpha})`;
-        oceanBoardCtx.lineWidth = Math.max(1, 2.2 * oceanUrlParams.wave * oceanUrlParams.vol);
-
-        for (let i = -streakCount; i <= streakCount; i++) {
-          const yBase = ((i * (h / streakCount) + shiftY) % h + h) % h - h / 2;
-          oceanBoardCtx.beginPath();
-          for (let x = -w; x <= w; x += 32) {
-            const waveOffset =
-              Math.sin((x + shiftX) * 0.025 + i * 0.7) * (8 * oceanUrlParams.wave * oceanUrlParams.vol) +
-              Math.cos((x - shiftX) * 0.06 - nowSec * 2.2) * (3.5 * oceanUrlParams.chop);
-            const py = yBase + waveOffset;
-            if (x === -w) oceanBoardCtx.moveTo(x, py);
-            else oceanBoardCtx.lineTo(x, py);
-          }
-          oceanBoardCtx.stroke();
-        }
-        oceanBoardCtx.restore();
-      }
-
-      const posAttr = oceanBoardGeo.attributes.position;
-      const dispAmp = Math.max(0.15, oceanUrlParams.vol * oceanUrlParams.wave * 1.1);
-      const chopDisp = dispAmp * 0.3 * oceanUrlParams.chop;
-      const waveSpeed = 1.2 * oceanUrlParams.cspeed * Math.max(0.4, oceanUrlParams.wind);
-      for (let i = 0; i < posAttr.count; i++) {
-        const bx = oceanBoardBasePos[i * 3];
-        const bz = oceanBoardBasePos[i * 3 + 2];
-        const along = bx * windDirX + bz * windDirZ;
-        const cross = -bx * windDirZ + bz * windDirX;
-        const yVal =
-          Math.sin(along * 0.035 - nowSec * waveSpeed) * dispAmp * 0.7 +
-          Math.cos(cross * 0.045 + nowSec * waveSpeed * 0.8) * dispAmp * 0.3 +
-          Math.sin((along + cross) * 0.08 - nowSec * waveSpeed * 1.6) * chopDisp;
-        posAttr.setY(i, yVal);
-      }
-      posAttr.needsUpdate = true;
-      oceanBoardGeo.computeVertexNormals();
-      oceanBoardTexture.needsUpdate = true;
-    }
-
-    function updateOceanMapField(nowSec) {
-      renderOceanUrlToBoard(nowSec);
-    }
-
-    const glbWorldGroup = new THREE.Group();
-    glbWorldGroup.name = 'glb_world_placement';
-    worldSpaceGroup.add(glbWorldGroup);
-
-    function placeGlbInWorldSpace(glbRoot, worldPos = new THREE.Vector3(0, 0, 0), worldTarget = null) {
-      if (!glbRoot) return;
-      glbRoot.position.copy(worldPos);
-      if (worldTarget) {
-        glbRoot.lookAt(worldTarget.x, glbRoot.position.y, worldTarget.z);
-      }
-      glbWorldGroup.add(glbRoot);
-      glbWorldGroup.updateMatrixWorld(true);
-    }
-
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444455, 1.2);
-    scene.add(hemiLight);
-
-    const dirLight = new THREE.DirectionalLight(0xffffff, 1.6);
-    dirLight.position.set(10, 20, 10);
-    scene.add(dirLight);
-
-    const fallbackCamera = new THREE.PerspectiveCamera(
-      oceanUrlParams.fov,
-      window.innerWidth / window.innerHeight,
-      0.05,
-      1000
-    );
-    fallbackCamera.name = 'fallback_camera';
-    fallbackCamera.position.copy(oceanUrlParams.cameraPos);
-    fallbackCamera.lookAt(oceanUrlParams.targetPos);
-
-    let activeCamera = fallbackCamera;
-    let currentModel = null;
-    let collisionMeshes = [];
-
-    // 1/2キーで切り替える対象オブジェクトと回転状態
-    let activePartMode = 1;
-    let groupL2 = null;
-    let meshL3 = null;
-    let meshL4 = null;
-    let l3AngleDeg = 0; // 0° 〜 -76°
-    let l4AngleDeg = 0; // 0° 〜 -161°
-    const L2_TURN_SPEED = 0.8;    // rad/s（少しゆっくり調整）
-    const RF_ROT_SPEED = 45.0;    // deg/s（少しゆっくり調整）
-
-    // 3/4/5キーで切り替えるライト管理
-    const LIGHT_NAMES_3 = [
-      'empty_406', 'empty_426', 'empty_411', 'empty_416', 'empty_421',
-      'empty_453', 'empty_448', 'empty_443', 'empty_463', 'empty_458'
-    ];
-    const LIGHT_NAMES_4 = [
-      'empty_420', 'empty_415', 'empty_410', 'empty_405', 'empty_425',
-      'empty_452', 'empty_447', 'empty_442', 'empty_462', 'empty_457'
-    ];
-    const LIGHT_NAMES_5 = ['empty_394', 'empty_391', 'Box2'];
-    let lightsMode3Enabled = false;
-    let lightsMode4Enabled = false;
-    let lightsMode5Enabled = false;
-    let lightBindings3 = [];
-    let lightBindings4 = [];
-    let lightBindings5 = [];
-    const lightGroup3 = new THREE.Group();
-    const lightGroup4 = new THREE.Group();
-    const lightGroup5 = new THREE.Group();
-    scene.add(lightGroup3);
-    scene.add(lightGroup4);
-    scene.add(lightGroup5);
-    const tempWorldPos = new THREE.Vector3();
-
-    // 操舵輪（グループ「操舵輪」とその子メッシュ・A/D回転）と中型水先案内船グループ
-    let steeringWheelGroup = null;
-    let steeringWheelMeshes = [];
-    let isSteeringControlActive = false;
-    let pilotBoatGroup = null;
-    let pilotBoatSubGroups = [];
-    let pilotBoatMeshes = [];
-    const STEERING_WHEEL_SPEED = 1.4; // rad/s
-    const centerAimRaycaster = new THREE.Raycaster();
-    centerAimRaycaster.near = 0;
-    centerAimRaycaster.far = Infinity;
-    const screenCenterNDC = new THREE.Vector2(0, 0);
-
-    // 小型船舶等のテレグラフ段階（Wで上へ、Sで下へ）
-    const TELEGRAPH_STAGES = [
-      { label: 'FULL AHEAD', speed: 4.5, kind: 'ahead' },
-      { label: 'HALF AHEAD', speed: 3.0, kind: 'ahead' },
-      { label: 'SLOW AHEAD', speed: 1.8, kind: 'ahead' },
-      { label: 'DEAD SLOW AHEAD', speed: 0.9, kind: 'ahead' },
-      { label: 'STOP', speed: 0.0, kind: 'stop' },
-      { label: 'DEAD SLOW ASTERN', speed: -0.9, kind: 'astern' },
-      { label: 'SLOW ASTERN', speed: -1.8, kind: 'astern' },
-      { label: 'HALF ASTERN', speed: -3.0, kind: 'astern' },
-      { label: 'FULL ASTERN', speed: -4.5, kind: 'astern' }
-    ];
-    const STOP_STAGE_INDEX = TELEGRAPH_STAGES.findIndex((s) => s.label === 'STOP');
-    let telegraphIndex = STOP_STAGE_INDEX;
-
-    function renderTelegraphUI() {
-      const currentStage = TELEGRAPH_STAGES[telegraphIndex];
-      const signStr = currentStage.speed > 0 ? `+${currentStage.speed.toFixed(1)}` : currentStage.speed.toFixed(1);
-      const modeLabel = isSteeringControlActive ? ' [ACTIVE]' : ' [STANDBY]';
-      telegraphReadoutEl.textContent = `${currentStage.label} (${signStr})${modeLabel}`;
-
-      telegraphStepsEl.innerHTML = '';
-      TELEGRAPH_STAGES.forEach((stage, idx) => {
-        const row = document.createElement('div');
-        row.className = `telegraph-step ${stage.kind}${idx === telegraphIndex ? ' active' : ''}`;
-        const nameSpan = document.createElement('span');
-        nameSpan.textContent = stage.label;
-        const valSpan = document.createElement('span');
-        valSpan.textContent = stage.speed > 0 ? `+${stage.speed}` : `${stage.speed}`;
-        row.appendChild(nameSpan);
-        row.appendChild(valSpan);
-        telegraphStepsEl.appendChild(row);
-      });
-    }
-
-    function stepTelegraph(deltaIdx) {
-      telegraphIndex = THREE.MathUtils.clamp(
-        telegraphIndex + deltaIdx,
-        0,
-        TELEGRAPH_STAGES.length - 1
-      );
-      renderTelegraphUI();
-    }
-
-    renderTelegraphUI();
-
-    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
-    let yaw = 0;
-    let pitch = 0;
-    let verticalVelocity = 0;
-    let isGrounded = false;
-    let lastGroundY = 0;
-
-    const keys = new Set();
-    let isDragging = false;
-    let lastPointerX = 0;
-    let lastPointerY = 0;
-
-    const downRaycaster = new THREE.Raycaster();
-    downRaycaster.near = 0;
-    downRaycaster.far = FLOOR_LASER_LENGTH;
-
-    const wallRaycaster = new THREE.Raycaster();
-    wallRaycaster.near = 0;
-    wallRaycaster.far = WALL_LASER_LENGTH;
-
-    const downDir = new THREE.Vector3(0, -1, 0);
-    const forwardVec = new THREE.Vector3();
-    const rightVec = new THREE.Vector3();
-    const moveDir = new THREE.Vector3();
-    const rayOrigin = new THREE.Vector3();
-    const worldUp = new THREE.Vector3(0, 1, 0);
-
-    function syncAnglesFromCamera(cam) {
-      euler.setFromQuaternion(cam.quaternion, 'YXZ');
-      yaw = euler.y;
-      pitch = THREE.MathUtils.clamp(euler.x, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
-      applyCameraRotation();
-    }
-
-    function applyCameraRotation() {
-      euler.set(pitch, yaw, 0, 'YXZ');
-      activeCamera.quaternion.setFromEuler(euler);
-    }
-
-    function collectMeshes(root) {
-      const meshes = [];
-      root.updateWorldMatrix(true, true);
-      root.traverse((obj) => {
-        if (obj.isMesh && obj.geometry) {
-          meshes.push(obj);
-        }
-      });
-      return meshes;
-    }
-
-    function findObjectByName(root, targetName, preferGroup = false) {
-      if (!root) return null;
-      let groupMatch = null;
-      let anyMatch = null;
-
-      root.traverse((obj) => {
-        if (obj.name === targetName) {
-          if (!anyMatch) anyMatch = obj;
-          if (preferGroup && !groupMatch && (obj.isGroup || obj.type === 'Group' || obj.children.length > 0)) {
-            groupMatch = obj;
-          }
-        }
-      });
-
-      return preferGroup ? (groupMatch || anyMatch) : anyMatch;
-    }
-
-    function setupSteeringWheel(root) {
-      steeringWheelGroup = findObjectByName(root, '操舵輪', true);
-      steeringWheelMeshes = [];
-      isSteeringControlActive = false;
-
-      if (steeringWheelGroup) {
-        steeringWheelGroup.traverse((child) => {
-          if (child.isMesh && child.geometry) {
-            steeringWheelMeshes.push(child);
-          }
-        });
-      }
-
-      pilotBoatGroup = findObjectByName(root, '中型水先案内船', true);
-      pilotBoatSubGroups = [];
-      pilotBoatMeshes = [];
-      if (pilotBoatGroup) {
-        pilotBoatGroup.traverse((child) => {
-          if (child !== pilotBoatGroup && (child.isGroup || child.type === 'Group' || child.children.length > 0)) {
-            pilotBoatSubGroups.push(child);
-          }
-          if (child.isMesh && child.geometry) {
-            pilotBoatMeshes.push(child);
-          }
-        });
-      }
-      renderTelegraphUI();
-    }
-
-    function isCenterDotAimingAtSteeringWheelMesh() {
-      if (!steeringWheelGroup || steeringWheelMeshes.length === 0 || !activeCamera) return false;
-      activeCamera.updateMatrixWorld(true);
-      if (currentModel) {
-        currentModel.updateWorldMatrix(true, true);
-      }
-      centerAimRaycaster.near = 0;
-      centerAimRaycaster.far = Infinity;
-      centerAimRaycaster.setFromCamera(screenCenterNDC, activeCamera);
-      const hits = centerAimRaycaster.intersectObjects(steeringWheelMeshes, true);
-      return hits.length > 0;
-    }
-
-    function applySteeringWheelRotation(dt) {
-      if (!isSteeringControlActive || !steeringWheelGroup) return;
-      let wheelDelta = 0;
-      if (keys.has('KeyA')) wheelDelta += STEERING_WHEEL_SPEED * dt;
-      if (keys.has('KeyD')) wheelDelta -= STEERING_WHEEL_SPEED * dt;
-      if (wheelDelta !== 0) {
-        steeringWheelGroup.rotation.y += wheelDelta;
-        if (currentModel) {
-          currentModel.updateWorldMatrix(true, true);
-        }
-      }
-    }
-
-    function clearLightGroup(group) {
-      while (group.children.length > 0) {
-        group.remove(group.children[0]);
-      }
-    }
-
-    function setupLightsFromNames(root, names, targetGroup, colorHex, intensity, distance, preferMesh = false) {
-      clearLightGroup(targetGroup);
-      const bindings = [];
-      if (!root) return bindings;
-
-      for (const name of names) {
-        let matched = null;
-        root.traverse((obj) => {
-          if (!matched && obj.name === name) {
-            if (!preferMesh || obj.isMesh) {
-              matched = obj;
-            }
-          }
-        });
-        if (!matched) {
-          matched = findObjectByName(root, name, false);
-        }
-        if (matched) {
-          const light = new THREE.PointLight(colorHex, intensity, distance);
-          matched.getWorldPosition(light.position);
-          light.visible = false;
-          targetGroup.add(light);
-          bindings.push({ source: matched, light });
-        }
-      }
-      return bindings;
-    }
-
-    function updateLightPositionsAndVisibility(nowSec = 0) {
-      for (const item of lightBindings3) {
-        item.light.visible = lightsMode3Enabled;
-        if (lightsMode3Enabled && item.source) {
-          item.source.getWorldPosition(tempWorldPos);
-          item.light.position.copy(tempWorldPos);
-        }
-      }
-      for (const item of lightBindings4) {
-        item.light.visible = lightsMode4Enabled;
-        if (lightsMode4Enabled && item.source) {
-          item.source.getWorldPosition(tempWorldPos);
-          item.light.position.copy(tempWorldPos);
-        }
-      }
-      const strobeOn = Math.floor(nowSec * 28) % 2 === 0;
-      for (let i = 0; i < lightBindings5.length; i++) {
-        const item = lightBindings5[i];
-        const phaseOn = ((Math.floor(nowSec * 32) + i) % 2) === 0 && strobeOn;
-        item.light.visible = lightsMode5Enabled && phaseOn;
-        if (lightsMode5Enabled && item.source) {
-          item.source.getWorldPosition(tempWorldPos);
-          item.light.position.copy(tempWorldPos);
-        }
-      }
-    }
-
-    function applyPartRotations(dt) {
-      let rotatedAny = false;
-
-      if (activePartMode === 1) {
-        if (groupL2) {
-          let turnDelta = 0;
-          if (keys.has('KeyQ')) turnDelta += L2_TURN_SPEED * dt;
-          if (keys.has('KeyE')) turnDelta -= L2_TURN_SPEED * dt;
-          if (turnDelta !== 0) {
-            groupL2.rotation.y += turnDelta;
-            rotatedAny = true;
-          }
-        }
-
-        if (meshL3) {
-          let rfDelta = 0;
-          if (keys.has('KeyR')) rfDelta -= RF_ROT_SPEED * dt;
-          if (keys.has('KeyF')) rfDelta += RF_ROT_SPEED * dt;
-          if (rfDelta !== 0) {
-            l3AngleDeg = THREE.MathUtils.clamp(l3AngleDeg + rfDelta, -76, 0);
-            meshL3.rotation.z = THREE.MathUtils.degToRad(l3AngleDeg);
-            rotatedAny = true;
-          }
-        }
-      } else if (activePartMode === 2) {
-        if (meshL4) {
-          let rfDelta = 0;
-          if (keys.has('KeyR')) rfDelta -= RF_ROT_SPEED * dt;
-          if (keys.has('KeyF')) rfDelta += RF_ROT_SPEED * dt;
-          if (rfDelta !== 0) {
-            l4AngleDeg = THREE.MathUtils.clamp(l4AngleDeg + rfDelta, -161, 0);
-            meshL4.rotation.z = THREE.MathUtils.degToRad(l4AngleDeg);
-            rotatedAny = true;
-          }
-        }
-      }
-
-      if (rotatedAny && currentModel) {
-        currentModel.updateWorldMatrix(true, true);
-      }
-    }
-
-    function findTargetCamera(gltf, targetName = 'camera') {
-      const allCameras = [];
-      const seen = new Set();
-
-      if (Array.isArray(gltf.cameras)) {
-        for (const cam of gltf.cameras) {
-          if (cam && !seen.has(cam)) {
-            seen.add(cam);
-            allCameras.push(cam);
-          }
-        }
-      }
-
-      if (gltf.scene) {
-        gltf.scene.traverse((obj) => {
-          if ((obj.isCamera || obj.type === 'PerspectiveCamera') && !seen.has(obj)) {
-            seen.add(obj);
-            allCameras.push(obj);
-          }
-        });
-      }
-
-      const exactMatch = allCameras.find((cam) => cam.name === targetName);
-      if (exactMatch) {
-        return { camera: exactMatch, foundNames: allCameras.map((c) => c.name || '(無名)') };
-      }
-
-      const caseInsensitiveMatch = allCameras.find(
-        (cam) => (cam.name || '').toLowerCase() === targetName.toLowerCase()
-      );
-      return {
-        camera: caseInsensitiveMatch || null,
-        foundNames: allCameras.map((c) => c.name || '(無名)')
-      };
-    }
-
-    function updateAspect(cam) {
-      if (cam && 'aspect' in cam) {
-        cam.aspect = window.innerWidth / window.innerHeight;
-        cam.updateProjectionMatrix();
-      }
-    }
-
-    const loader = new GLTFLoader();
-
-    async function loadGlbFile(file) {
-      if (!file) return;
-      statusEl.textContent = `読み込み中: ${file.name}`;
-
-      const objectUrl = URL.createObjectURL(file);
-      try {
-        const gltf = await loader.loadAsync(objectUrl);
-
-        if (currentModel) {
-          glbWorldGroup.remove(currentModel);
-          currentModel = null;
-        }
-
-        currentModel = gltf.scene;
-        placeGlbInWorldSpace(currentModel, new THREE.Vector3(0, 0, 0), oceanUrlParams.targetPos);
-        currentModel.updateMatrixWorld(true);
-
-        setupSteeringWheel(currentModel);
-        telegraphIndex = STOP_STAGE_INDEX;
-        renderTelegraphUI();
-
-        groupL2 = findObjectByName(currentModel, 'L2', true);
-        meshL3 = findObjectByName(currentModel, 'L3', false);
-        meshL4 = findObjectByName(currentModel, 'L4', false);
-        l3AngleDeg = meshL3 ? THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(meshL3.rotation.z), -76, 0) : 0;
-        l4AngleDeg = meshL4 ? THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(meshL4.rotation.z), -161, 0) : 0;
-
-        lightBindings3 = setupLightsFromNames(currentModel, LIGHT_NAMES_3, lightGroup3, 0xfff3c4, 8, 25, false);
-        lightBindings4 = setupLightsFromNames(currentModel, LIGHT_NAMES_4, lightGroup4, 0xff1e1e, 10, 25, true);
-        lightBindings5 = setupLightsFromNames(currentModel, LIGHT_NAMES_5, lightGroup5, 0x1e78ff, 14, 28, false);
-        lightsMode3Enabled = false;
-        lightsMode4Enabled = false;
-        lightsMode5Enabled = false;
-        updateLightPositionsAndVisibility(performance.now() / 1000);
-
-        collisionMeshes = collectMeshes(currentModel);
-
-        const { camera: targetCam, foundNames } = findTargetCamera(gltf, 'camera');
-        const namesText = foundNames.length > 0 ? foundNames.join(', ') : 'なし';
-
-        if (targetCam) {
-          targetCam.updateWorldMatrix(true, false);
-          const worldPos = new THREE.Vector3();
-          const worldQuat = new THREE.Quaternion();
-          targetCam.getWorldPosition(worldPos);
-          targetCam.getWorldQuaternion(worldQuat);
-
-          if (targetCam.parent) {
-            targetCam.parent.remove(targetCam);
-          }
-          scene.add(targetCam);
-          targetCam.position.copy(worldPos);
-          targetCam.quaternion.copy(worldQuat);
-
-          activeCamera = targetCam;
-          statusEl.textContent =
-            `読込完了: ${file.name}\n` +
-            `切替先: "${activeCamera.name}" (${activeCamera.type}) ｜ カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length} ｜ モード: ${activePartMode}`;
+    // 1. URLハッシュパラメータの解析（基準URL仕様を維持）
+    const DEFAULT_PARAMS = {
+      q: 'Auto',
+      time: 16.20,
+      az: 215,
+      mphase: 0.88,
+      stars: 1.15,
+      vol: 0.70,
+      atmo: 1.00,
+      cloud: 0.44,
+      cdens: 1.25,
+      cspeed: 1.0,
+      wind: 1.15,
+      wdir: 35,
+      wave: 1.00,
+      chop: 1.40,
+      foam: 1.20,
+      clarity: 0.78,
+      rays: 1.25,
+      wake: 1.25,
+      wkeep: 1.00,
+      cx: 0.00,
+      cy: 11.00,
+      cz: 40.00,
+      tx: 0.00,
+      ty: 2.50,
+      tz: 0.00,
+      dpr: 1.50,
+      tm: 'aces',
+      exp: 1.05,
+      fov: 55.0,
+      pano: 3
+    };
+
+    function parseHashParams() {
+      const rawHash = window.location.hash.startsWith('#')
+        ? window.location.hash.slice(1)
+        : window.location.hash;
+      const sp = new URLSearchParams(rawHash);
+      const env = { ...DEFAULT_PARAMS };
+      for (const [key, defVal] of Object.entries(DEFAULT_PARAMS)) {
+        if (!sp.has(key)) continue;
+        const val = sp.get(key);
+        if (typeof defVal === 'number') {
+          const num = Number(val);
+          if (!Number.isNaN(num)) env[key] = num;
         } else {
-          fallbackCamera.position.copy(oceanUrlParams.cameraPos);
-          fallbackCamera.lookAt(oceanUrlParams.targetPos);
-          activeCamera = fallbackCamera;
-          statusEl.textContent =
-            `読込完了: ${file.name}\n` +
-            `"camera" 未検出のため代替カメラ使用 ｜ カメラ一覧: [${namesText}] ｜ メッシュ: ${collisionMeshes.length} ｜ モード: ${activePartMode}`;
+          env[key] = val;
         }
-
-        updateAspect(activeCamera);
-        syncAnglesFromCamera(activeCamera);
-        verticalVelocity = 0;
-        isGrounded = false;
-        lastGroundY = activeCamera.position.y - FLOOR_LASER_LENGTH;
-      } catch (err) {
-        console.error(err);
-        statusEl.textContent = `読み込みエラー: ${file.name} (${err?.message || err})`;
-      } finally {
-        URL.revokeObjectURL(objectUrl);
       }
+      return env;
     }
 
-    fileInput.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (file) {
-        loadGlbFile(file);
-        e.target.value = '';
-      }
+    const envConfig = parseHashParams();
+
+    // 2. 共通3Dワールド空間・レンダラー・共通カメラの初期化
+    const scene = new THREE.Scene();
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance'
     });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, envConfig.dpr));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping =
+      envConfig.tm === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    renderer.toneMappingExposure = envConfig.exp;
+    document.body.appendChild(renderer.domElement);
 
-    window.addEventListener('keydown', (e) => {
-      if (e.code === 'Digit1' || e.code === 'Numpad1') {
-        activePartMode = 1;
-      } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
-        activePartMode = 2;
-      } else if ((e.code === 'Digit3' || e.code === 'Numpad3') && !e.repeat) {
-        lightsMode3Enabled = !lightsMode3Enabled;
-        updateLightPositionsAndVisibility(performance.now() / 1000);
-      } else if ((e.code === 'Digit4' || e.code === 'Numpad4') && !e.repeat) {
-        lightsMode4Enabled = !lightsMode4Enabled;
-        updateLightPositionsAndVisibility(performance.now() / 1000);
-      } else if ((e.code === 'Digit5' || e.code === 'Numpad5') && !e.repeat) {
-        lightsMode5Enabled = !lightsMode5Enabled;
-        updateLightPositionsAndVisibility(performance.now() / 1000);
+    const camera = new THREE.PerspectiveCamera(
+      envConfig.fov,
+      window.innerWidth / window.innerHeight,
+      0.1,
+      4000
+    );
+    camera.position.set(envConfig.cx, envConfig.cy, envConfig.cz);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(envConfig.tx, envConfig.ty, envConfig.tz);
+    controls.enableDamping = true;
+    controls.update();
+
+    // 3. 光源・大気・星空・雲・海洋（Ocean World統合モジュール）
+    const ambientLight = new THREE.AmbientLight(0x88aacc, 0.65 * envConfig.atmo);
+    scene.add(ambientLight);
+
+    const sunLight = new THREE.DirectionalLight(0xffe4be, 2.2 * envConfig.atmo);
+    const azRad = THREE.MathUtils.degToRad(envConfig.az);
+    const elevRad = THREE.MathUtils.degToRad(
+      Math.max(5, Math.sin(((envConfig.time - 6) / 12) * Math.PI) * 55)
+    );
+    const sunDist = 200;
+    sunLight.position.set(
+      Math.cos(elevRad) * Math.sin(azRad) * sunDist,
+      Math.sin(elevRad) * sunDist,
+      Math.cos(elevRad) * Math.cos(azRad) * sunDist
+    );
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    scene.add(sunLight);
+
+    // 星空（starsパラメータ反映）
+    function createStarField(starFactor) {
+      const count = Math.floor(1500 * Math.max(0, starFactor));
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const u = Math.random();
+        const v = Math.random();
+        const theta = u * 2.0 * Math.PI;
+        const phi = Math.acos(2.0 * v - 1.0);
+        const r = 1600;
+        positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+        positions[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 40;
+        positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
       }
-
-      if (e.code === 'KeyE' && !e.repeat) {
-        if (isSteeringControlActive) {
-          isSteeringControlActive = false;
-          renderTelegraphUI();
-        } else if (isCenterDotAimingAtSteeringWheelMesh()) {
-          isSteeringControlActive = true;
-          renderTelegraphUI();
-        }
-      }
-
-      if (isSteeringControlActive && !e.repeat) {
-        if (e.code === 'KeyW') {
-          stepTelegraph(-1);
-        } else if (e.code === 'KeyS') {
-          stepTelegraph(1);
-        }
-      }
-
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (isGrounded) {
-          verticalVelocity = JUMP_VELOCITY;
-          isGrounded = false;
-        }
-      }
-      keys.add(e.code);
-    });
-    window.addEventListener('keyup', (e) => {
-      keys.delete(e.code);
-    });
-    window.addEventListener('blur', () => {
-      keys.clear();
-      isDragging = false;
-    });
-
-    renderer.domElement.addEventListener('pointerdown', (e) => {
-      isDragging = true;
-      lastPointerX = e.clientX;
-      lastPointerY = e.clientY;
-      renderer.domElement.setPointerCapture(e.pointerId);
-    });
-
-    renderer.domElement.addEventListener('pointermove', (e) => {
-      if (!isDragging) return;
-      const dx = e.clientX - lastPointerX;
-      const dy = e.clientY - lastPointerY;
-      lastPointerX = e.clientX;
-      lastPointerY = e.clientY;
-
-      yaw -= dx * LOOK_SENSITIVITY;
-      pitch -= dy * LOOK_SENSITIVITY;
-      pitch = THREE.MathUtils.clamp(pitch, -Math.PI / 2 + 0.02, Math.PI / 2 - 0.02);
-      applyCameraRotation();
-    });
-
-    function endDrag(e) {
-      if (!isDragging) return;
-      isDragging = false;
-      if (e && renderer.domElement.hasPointerCapture(e.pointerId)) {
-        renderer.domElement.releasePointerCapture(e.pointerId);
-      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({
+        color: 0xffffff,
+        size: 2.2,
+        transparent: true,
+        opacity: Math.min(1, 0.85 * starFactor),
+        depthWrite: false
+      });
+      return new THREE.Points(geo, mat);
     }
+    const starField = createStarField(envConfig.stars);
+    scene.add(starField);
 
-    renderer.domElement.addEventListener('pointerup', endDrag);
-    renderer.domElement.addEventListener('pointercancel', endDrag);
+    // 大気・雲ドーム（atmo, cloud, cdens, cspeed反映）
+    const skyUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: sunLight.position.clone().normalize() },
+      uAtmo: { value: envConfig.atmo },
+      uCloud: { value: envConfig.cloud },
+      uCloudDens: { value: envConfig.cdens },
+      uCloudSpeed: { value: envConfig.cspeed }
+    };
 
-    function rayHitsWall(origin, dir, maxDist) {
-      wallRaycaster.set(origin, dir);
-      wallRaycaster.far = maxDist;
-      const forwardHits = wallRaycaster.intersectObjects(collisionMeshes, true);
-      if (forwardHits.length > 0 && forwardHits[0].distance <= maxDist) {
-        return true;
-      }
-
-      const probeOrigin = origin.clone().addScaledVector(dir, Math.min(maxDist, WALL_LASER_LENGTH));
-      const revDir = dir.clone().negate();
-      wallRaycaster.set(probeOrigin, revDir);
-      wallRaycaster.far = Math.min(maxDist, WALL_LASER_LENGTH);
-      const revHits = wallRaycaster.intersectObjects(collisionMeshes, true);
-      if (revHits.length > 0 && revHits[0].distance <= maxDist) {
-        return true;
-      }
-
-      return false;
-    }
-
-    // 移動先の足元（Y - FLOOR_LASER_LENGTH）から登れる段差か判定
-    function canStepUpAt(stepVec) {
-      const dir = stepVec.clone().normalize();
-      const probeX = activeCamera.position.x + dir.x * Math.min(stepVec.length() + 0.1, 0.4);
-      const probeZ = activeCamera.position.z + dir.z * Math.min(stepVec.length() + 0.1, 0.4);
-      const currentFeetY = activeCamera.position.y - FLOOR_LASER_LENGTH;
-
-      // 移動先の少し上から下向きにレイを飛ばし、現在の足元より高い床面があるか確認
-      downRaycaster.set(
-        new THREE.Vector3(probeX, currentFeetY + STEP_CLIMB_HEIGHT + 0.05, probeZ),
-        downDir
-      );
-      downRaycaster.far = STEP_CLIMB_HEIGHT + 0.1;
-      const hits = downRaycaster.intersectObjects(collisionMeshes, true);
-      if (hits.length > 0) {
-        const targetFloorY = hits[0].point.y;
-        const stepDeltaY = targetFloorY - currentFeetY;
-        if (stepDeltaY > 0 && stepDeltaY <= STEP_CLIMB_HEIGHT) {
-          // 登った先の高さで頭・体（目線〜STEP_CLIMB_HEIGHT上）が壁に当たらないか確認
-          const futureCamY = targetFloorY + FLOOR_LASER_LENGTH;
-          for (const yOffset of WALL_HEIGHT_OFFSETS) {
-            rayOrigin.set(activeCamera.position.x, futureCamY + yOffset, activeCamera.position.z);
-            if (rayHitsWall(rayOrigin, dir, Math.min(stepVec.length() + BODY_CLEARANCE, WALL_LASER_LENGTH))) {
-              return false;
-            }
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(1800, 48, 32),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: skyUniforms,
+        vertexShader: /* glsl */ `
+          varying vec3 vWorldPos;
+          void main() {
+            vec4 wp = modelMatrix * vec4(position, 1.0);
+            vWorldPos = wp.xyz;
+            gl_Position = projectionMatrix * viewMatrix * wp;
           }
-          return true;
-        }
-      }
-      return false;
-    }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform vec3 uSunDir;
+          uniform float uAtmo;
+          uniform float uCloud;
+          uniform float uCloudDens;
+          uniform float uCloudSpeed;
+          varying vec3 vWorldPos;
 
-    function canMoveWithoutHittingWall(stepVec) {
-      const stepLen = stepVec.length();
-      if (stepLen < 1e-6 || collisionMeshes.length === 0) return true;
-
-      const dir = stepVec.clone().normalize();
-      const checkDist = Math.min(stepLen + BODY_CLEARANCE, WALL_LASER_LENGTH);
-
-      // ジャンプ中（lastGroundYより高い位置にいる時）は、元の地面+STEP_CLIMB_HEIGHT以下の低い段差を飛び越えられるようにする
-      const currentFeetY = activeCamera.position.y - FLOOR_LASER_LENGTH;
-      const isJumpingOverLowObstacle = !isGrounded && currentFeetY > lastGroundY + 0.15;
-
-      for (const yOffset of WALL_HEIGHT_OFFSETS) {
-        const rayY = activeCamera.position.y + yOffset;
-        if (isJumpingOverLowObstacle && rayY < lastGroundY + STEP_CLIMB_HEIGHT + 0.1) {
-          continue;
-        }
-        rayOrigin.set(activeCamera.position.x, rayY, activeCamera.position.z);
-        if (rayHitsWall(rayOrigin, dir, checkDist)) {
-          // 低い段差として登れるケースなら通過を許可
-          if (yOffset === WALL_HEIGHT_OFFSETS[WALL_HEIGHT_OFFSETS.length - 1] && canStepUpAt(stepVec)) {
-            return true;
+          float hash(vec2 p) {
+            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
           }
-          return false;
-        }
-      }
-
-      return true;
-    }
-
-    function updatePhysicsAndMovement(dt, nowSec) {
-      applyPartRotations(dt);
-      applySteeringWheelRotation(dt);
-      updateLightPositionsAndVisibility(nowSec);
-      updateOceanMapField(nowSec);
-
-      activeCamera.getWorldDirection(forwardVec);
-      forwardVec.y = 0;
-      if (forwardVec.lengthSq() > 1e-8) {
-        forwardVec.normalize();
-      } else {
-        forwardVec.set(0, 0, -1);
-      }
-      rightVec.crossVectors(forwardVec, worldUp).normalize();
-
-      moveDir.set(0, 0, 0);
-      if (!isSteeringControlActive) {
-        if (keys.has('KeyW') || keys.has('ArrowUp')) moveDir.addScaledVector(forwardVec, MOVE_SPEED);
-        if (keys.has('KeyS') || keys.has('ArrowDown')) moveDir.addScaledVector(forwardVec, -MOVE_SPEED);
-        if (keys.has('KeyD') || keys.has('ArrowRight')) moveDir.addScaledVector(rightVec, MOVE_SPEED);
-        if (keys.has('KeyA') || keys.has('ArrowLeft')) moveDir.addScaledVector(rightVec, -MOVE_SPEED);
-      }
-
-      if (moveDir.lengthSq() > 0) {
-        moveDir.multiplyScalar(dt);
-
-        if (canMoveWithoutHittingWall(moveDir)) {
-          activeCamera.position.x += moveDir.x;
-          activeCamera.position.z += moveDir.z;
-        }
-      }
-
-      if (isSteeringControlActive) {
-        const telegraphSpeed = TELEGRAPH_STAGES[telegraphIndex].speed;
-        if (Math.abs(telegraphSpeed) > 1e-6) {
-          const vesselStep = forwardVec.clone().multiplyScalar(telegraphSpeed * dt);
-          if (pilotBoatGroup) {
-            pilotBoatGroup.position.x += vesselStep.x;
-            pilotBoatGroup.position.z += vesselStep.z;
-            for (const subGroup of pilotBoatSubGroups) {
-              if (subGroup.parent === pilotBoatGroup) {
-                subGroup.updateMatrixWorld(true);
-              }
-            }
-            for (const mesh of pilotBoatMeshes) {
-              if (mesh.parent === pilotBoatGroup) {
-                mesh.updateMatrixWorld(true);
-              }
-            }
-            if (currentModel) {
-              currentModel.updateWorldMatrix(true, true);
-            }
+          float noise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+              mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+              u.y
+            );
           }
-          activeCamera.position.x += vesselStep.x;
-          activeCamera.position.z += vesselStep.z;
-        }
-      }
+          float fbm(vec2 p) {
+            float v = 0.0;
+            float a = 0.5;
+            for (int i = 0; i < 4; i++) {
+              v += a * noise(p);
+              p *= 2.03;
+              a *= 0.5;
+            }
+            return v;
+          }
 
-      // 重力適用
-      verticalVelocity += GRAVITY * dt;
-      activeCamera.position.y += verticalVelocity * dt;
+          void main() {
+            vec3 dir = normalize(vWorldPos);
+            float h = clamp(dir.y, 0.0, 1.0);
+            vec3 horizonCol = vec3(0.45, 0.58, 0.72) * uAtmo;
+            vec3 zenithCol = vec3(0.07, 0.20, 0.45) * uAtmo;
+            vec3 col = mix(horizonCol, zenithCol, pow(h, 0.55));
 
-      // 地面判定レーザー（カメラY基準で Y - 1.475）
-      isGrounded = false;
-      if (collisionMeshes.length > 0 && verticalVelocity <= 0) {
-        downRaycaster.set(activeCamera.position, downDir);
-        downRaycaster.far = FLOOR_LASER_LENGTH;
+            float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
+            col += vec3(1.0, 0.82, 0.55) * pow(sunAmt, 64.0) * 1.5 * uAtmo;
 
-        const hits = downRaycaster.intersectObjects(collisionMeshes, true);
-        if (hits.length > 0) {
-          const groundY = hits[0].point.y;
-          activeCamera.position.y = groundY + FLOOR_LASER_LENGTH;
-          verticalVelocity = 0;
-          isGrounded = true;
-          lastGroundY = groundY;
-        }
-      }
+            if (dir.y > 0.02 && uCloud > 0.001) {
+              vec2 uv = dir.xz / (dir.y + 0.18) * 1.4 + vec2(uTime * 0.015 * uCloudSpeed);
+              float c = fbm(uv);
+              float cloudMask = smoothstep(1.0 - clamp(uCloud * uCloudDens, 0.05, 0.92), 0.95, c);
+              vec3 cloudCol = mix(vec3(0.55, 0.62, 0.70), vec3(1.0, 0.94, 0.86), pow(sunAmt, 8.0));
+              col = mix(col, cloudCol, cloudMask * clamp(uCloud, 0.0, 1.0));
+            }
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `
+      })
+    );
+    scene.add(skyDome);
+
+    // 海洋サーフェス（wave, chop, wind, wdir, foam, clarity, wake反映）
+    const wdirRad = THREE.MathUtils.degToRad(envConfig.wdir);
+    const windDirVec = new THREE.Vector2(Math.sin(wdirRad), Math.cos(wdirRad)).normalize();
+
+    const oceanUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: sunLight.position.clone().normalize() },
+      uWindDir: { value: windDirVec },
+      uWind: { value: envConfig.wind },
+      uWave: { value: envConfig.wave },
+      uChop: { value: envConfig.chop },
+      uFoam: { value: envConfig.foam },
+      uClarity: { value: envConfig.clarity },
+      uWake: { value: envConfig.wake }
+    };
+
+    // 海面高さ評価関数（GLBモデルの海面基準配置・浮遊調整用）
+    function sampleWaveHeight(x, z, timeSec) {
+      const p = new THREE.Vector2(x, z);
+      const phase1 = p.dot(windDirVec) * 0.35 + timeSec * (1.2 + envConfig.wind * 0.6);
+      const phase2 = x * 0.65 - z * 0.48 + timeSec * 1.8;
+      const h1 = Math.sin(phase1) * 0.45 * envConfig.wave;
+      const h2 = Math.sin(phase2) * 0.18 * envConfig.chop;
+      return h1 + h2;
     }
+
+    const oceanGeo = new THREE.PlaneGeometry(2400, 2400, 220, 220);
+    oceanGeo.rotateX(-Math.PI / 2);
+
+    const oceanMat = new THREE.ShaderMaterial({
+      transparent: true,
+      uniforms: oceanUniforms,
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec2 uWindDir;
+        uniform float uWind;
+        uniform float uWave;
+        uniform float uChop;
+        varying vec3 vWorldPos;
+        varying float vCrest;
+
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          float p1 = dot(wp.xz, uWindDir) * 0.35 + uTime * (1.2 + uWind * 0.6);
+          float p2 = wp.x * 0.65 - wp.z * 0.48 + uTime * 1.8;
+          float h1 = sin(p1) * 0.45 * uWave;
+          float h2 = sin(p2) * 0.18 * uChop;
+          wp.y += (h1 + h2);
+          wp.x += cos(p1) * 0.12 * uChop * uWave;
+          vCrest = clamp((h1 + h2) * 1.2 + 0.35, 0.0, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        uniform float uFoam;
+        uniform float uClarity;
+        uniform float uWake;
+        varying vec3 vWorldPos;
+        varying float vCrest;
+
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          vec3 n = normalize(vec3(
+            cos(vWorldPos.x * 1.3 + uTime * 2.1) * 0.14,
+            1.0,
+            sin(vWorldPos.z * 1.3 - uTime * 1.9) * 0.14
+          ));
+
+          vec3 deepCol = vec3(0.015, 0.07, 0.14);
+          vec3 shallowCol = vec3(0.04, 0.24, 0.34);
+          vec3 waterCol = mix(deepCol, shallowCol, clamp(uClarity, 0.0, 1.0));
+
+          float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 4.0);
+          vec3 skyRefl = vec3(0.45, 0.65, 0.85);
+          waterCol = mix(waterCol, skyRefl, fresnel * 0.75);
+
+          vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
+          float spec = pow(max(dot(n, halfVec), 0.0), 128.0);
+          waterCol += vec3(1.0, 0.92, 0.78) * spec * 1.8;
+
+          float foamNoise = fract(sin(dot(floor(vWorldPos.xz * 2.4 + uTime), vec2(12.9898, 78.233))) * 43758.5453);
+          float foamMask = smoothstep(0.68, 0.96, vCrest * 0.8 + foamNoise * 0.35) * clamp(uFoam * 0.55, 0.0, 1.0);
+          waterCol = mix(waterCol, vec3(0.92, 0.96, 1.0), foamMask);
+
+          float alpha = clamp(0.78 + fresnel * 0.2 + foamMask * 0.2, 0.55, 0.98);
+          gl_FragColor = vec4(waterCol * (0.85 + 0.15 * uWake), alpha);
+        }
+      `
+    });
+
+    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+    oceanMesh.receiveShadow = true;
+    scene.add(oceanMesh);
+
+    // 4. GLBモデル管理（複数配置・アップロード・海面基準配置）
+    const gltfLoader = new GLTFLoader();
+    const placedModels = []; // { name, root, baseOffsetY, x, z }
+    const modelListEl = document.getElementById('model-list');
+
+    function refreshModelListUI() {
+      modelListEl.innerHTML = '';
+      placedModels.forEach((entry, idx) => {
+        const li = document.createElement('li');
+        li.textContent = `${entry.name} (${entry.x.toFixed(1)}, ${entry.z.toFixed(1)}) `;
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.textContent = '削除';
+        delBtn.addEventListener('click', () => {
+          scene.remove(entry.root);
+          placedModels.splice(idx, 1);
+          refreshModelListUI();
+        });
+        li.appendChild(delBtn);
+        modelListEl.appendChild(li);
+      });
+    }
+
+    function addGlbObjectToWorld(gltfScene, fileName) {
+      const box = new THREE.Box3().setFromObject(gltfScene);
+      const minY = Number.isFinite(box.min.y) ? box.min.y : 0;
+      const baseOffsetY = -minY; // 底面を基準0に揃える
+
+      const index = placedModels.length;
+      const spreadX = (index % 3 - 1) * 8.0;
+      const spreadZ = Math.floor(index / 3) * -8.0;
+
+      gltfScene.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+        }
+      });
+
+      const wrapper = new THREE.Group();
+      wrapper.add(gltfScene);
+      wrapper.position.set(spreadX, sampleWaveHeight(spreadX, spreadZ, 0) + baseOffsetY, spreadZ);
+      scene.add(wrapper);
+
+      placedModels.push({
+        name: fileName,
+        root: wrapper,
+        baseOffsetY,
+        x: spreadX,
+        z: spreadZ
+      });
+      refreshModelListUI();
+    }
+
+    document.getElementById('glb-input').addEventListener('change', (event) => {
+      const files = Array.from(event.target.files || []);
+      files.forEach((file) => {
+        const objectUrl = URL.createObjectURL(file);
+        gltfLoader.load(
+          objectUrl,
+          (gltf) => {
+            addGlbObjectToWorld(gltf.scene, file.name);
+            URL.revokeObjectURL(objectUrl);
+          },
+          undefined,
+          (err) => {
+            console.error('GLB読み込みエラー:', file.name, err);
+            URL.revokeObjectURL(objectUrl);
+          }
+        );
+      });
+      event.target.value = '';
+    });
+
+    document.getElementById('reset-cam-btn').addEventListener('click', () => {
+      camera.fov = envConfig.fov;
+      camera.updateProjectionMatrix();
+      camera.position.set(envConfig.cx, envConfig.cy, envConfig.cz);
+      controls.target.set(envConfig.tx, envConfig.ty, envConfig.tz);
+      controls.update();
+    });
+
+    document.getElementById('clear-models-btn').addEventListener('click', () => {
+      while (placedModels.length > 0) {
+        const item = placedModels.pop();
+        scene.remove(item.root);
+      }
+      refreshModelListUI();
+    });
 
     window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
-      updateAspect(activeCamera);
     });
 
-    let prevTime = performance.now();
-    function animate(now) {
+    // 5. メインレンダリングループ
+    const clock = new THREE.Clock();
+    function animate() {
       requestAnimationFrame(animate);
-      const dt = Math.min((now - prevTime) / 1000, 0.05);
-      prevTime = now;
+      const elapsed = clock.getElapsedTime();
 
-      updatePhysicsAndMovement(dt, now / 1000);
-      renderer.render(scene, activeCamera);
+      skyUniforms.uTime.value = elapsed;
+      oceanUniforms.uTime.value = elapsed;
+
+      for (const item of placedModels) {
+        item.root.position.y =
+          sampleWaveHeight(item.x, item.z, elapsed) + item.baseOffsetY;
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
     }
 
-    requestAnimationFrame(animate);
+    animate();
   </script>
 </body>
 </html>
