@@ -11,33 +11,9 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #000000;
+      background: #06121e;
       color: #eef6ff;
       font-family: sans-serif;
-    }
-    #world-stage {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 1;
-    }
-    #ocean-source-frame {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      border: 0;
-      z-index: 2;
-      pointer-events: auto;
-    }
-    #glb-layer-canvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 3;
-      pointer-events: none;
     }
     #hud {
       position: fixed;
@@ -50,7 +26,7 @@
       padding: 10px 12px;
       font-size: 12px;
       line-height: 1.5;
-      max-width: 320px;
+      max-width: 300px;
     }
     #hud label, #hud button {
       display: inline-block;
@@ -74,15 +50,6 @@
   </script>
 </head>
 <body>
-  <div id="world-stage">
-    <iframe
-      id="ocean-source-frame"
-      src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
-      allow="autoplay; fullscreen"
-    ></iframe>
-    <canvas id="glb-layer-canvas"></canvas>
-  </div>
-
   <div id="hud">
     <div><strong>GLB World Engine</strong></div>
     <label>
@@ -101,18 +68,19 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    const glbCanvas = document.getElementById('glb-layer-canvas');
+    const scene = new THREE.Scene();
+
     const renderer = new THREE.WebGLRenderer({
-      canvas: glbCanvas,
-      alpha: true,
-      antialias: true
+      antialias: true,
+      powerPreference: 'high-performance'
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
-
-    const scene = new THREE.Scene();
+    document.body.appendChild(renderer.domElement);
 
     const camera = new THREE.PerspectiveCamera(
       55.0,
@@ -122,18 +90,129 @@
     );
     camera.position.set(0.0, 11.0, 40.0);
 
-    const controls = new OrbitControls(camera, glbCanvas);
+    const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(0.0, 2.5, 0.0);
     controls.enableDamping = true;
     controls.update();
 
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+    const ambientLight = new THREE.AmbientLight(0x88aacc, 0.7);
     scene.add(ambientLight);
 
-    const dirLight = new THREE.DirectionalLight(0xfff0d8, 2.0);
-    dirLight.position.set(-80, 110, -120);
-    scene.add(dirLight);
+    const sunLight = new THREE.DirectionalLight(0xffe6c2, 2.3);
+    sunLight.position.set(-110, 115, -160);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(2048, 2048);
+    scene.add(sunLight);
 
+    // 同一3Dフィールド上の海面メッシュ
+    const windDir = new THREE.Vector2(35, 115).normalize();
+    const oceanUniforms = {
+      uTime: { value: 0 },
+      uSunDir: { value: sunLight.position.clone().normalize() },
+      uWindDir: { value: windDir }
+    };
+
+    function getFieldWaveY(x, z, t) {
+      const p = new THREE.Vector2(x, z);
+      const d1 = p.dot(windDir) * 0.14 + t * 1.5;
+      const d2 = (x * 0.21 - z * 0.17) + t * 1.9;
+      const d3 = (x * 0.43 + z * 0.37) - t * 2.3;
+      return Math.sin(d1) * 0.65 + Math.sin(d2) * 0.33 + Math.cos(d3) * 0.16;
+    }
+
+    const oceanGeo = new THREE.PlaneGeometry(2400, 2400, 320, 320);
+    oceanGeo.rotateX(-Math.PI / 2);
+
+    const oceanMat = new THREE.ShaderMaterial({
+      uniforms: oceanUniforms,
+      vertexShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec2 uWindDir;
+        varying vec3 vWorldPos;
+        varying float vWaveH;
+
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          float d1 = dot(wp.xz, uWindDir) * 0.14 + uTime * 1.5;
+          float d2 = (wp.x * 0.21 - wp.z * 0.17) + uTime * 1.9;
+          float d3 = (wp.x * 0.43 + wp.z * 0.37) - uTime * 2.3;
+          float h = sin(d1) * 0.65 + sin(d2) * 0.33 + cos(d3) * 0.16;
+          wp.y += h;
+          wp.x += cos(d1) * 0.2;
+          vWaveH = h;
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform float uTime;
+        uniform vec3 uSunDir;
+        varying vec3 vWorldPos;
+        varying float vWaveH;
+
+        float h21(vec2 p) {
+          p = fract(p * vec2(234.34, 435.345));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        float vn(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(h21(i), h21(i + vec2(1.0, 0.0)), u.x),
+            mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 m = mat2(0.8, -0.6, 0.6, 0.8);
+          for (int i = 0; i < 5; i++) {
+            v += a * vn(p);
+            p = m * p * 2.05;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float dist = length(cameraPosition - vWorldPos);
+
+          float e = 0.25;
+          vec2 np = vWorldPos.xz * 0.35 + vec2(uTime * 0.5, -uTime * 0.4);
+          float c = fbm(np);
+          vec3 n = normalize(vec3((c - fbm(np + vec2(e, 0.0))) * 0.45, 1.0, (c - fbm(np + vec2(0.0, e))) * 0.45));
+
+          vec3 col = mix(vec3(0.012, 0.08, 0.16), vec3(0.03, 0.28, 0.38), 0.78);
+          float crest = smoothstep(0.1, 0.85, vWaveH);
+          col += vec3(0.03, 0.16, 0.22) * crest;
+
+          float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 4.2);
+          col = mix(col, mix(vec3(0.42, 0.62, 0.82), vec3(0.75, 0.86, 0.96), fresnel), fresnel * 0.72);
+
+          vec3 hv = normalize(normalize(uSunDir) + viewDir);
+          col += vec3(1.0, 0.94, 0.82) * (pow(max(dot(n, hv), 0.0), 180.0) * 2.2 + pow(max(dot(n, hv), 0.0), 24.0) * 0.18);
+
+          float det = fbm(vWorldPos.xz * 1.45 - vec2(uTime * 0.6));
+          float foam = smoothstep(0.42, 0.82, crest * 0.65 + (det - 0.45) * 0.9) * 0.9;
+          col = mix(col, vec3(0.94, 0.97, 1.0), clamp(foam, 0.0, 0.95));
+
+          col = mix(col, vec3(0.46, 0.62, 0.78), smoothstep(220.0, 1600.0, dist) * 0.85);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+
+    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+    oceanMesh.receiveShadow = true;
+    scene.add(oceanMesh);
+
+    // 同一3Dフィールド上へのGLB配置
     const gltfLoader = new GLTFLoader();
     const placedModels = [];
     const modelListEl = document.getElementById('model-list');
@@ -156,19 +235,26 @@
       });
     }
 
-    function addGlbToScene(gltfScene, fileName) {
+    function addGlbToField(gltfScene, fileName) {
       const box = new THREE.Box3().setFromObject(gltfScene);
       const minY = Number.isFinite(box.min.y) ? box.min.y : 0;
       const idx = placedModels.length;
-      const x = (idx % 3 - 1) * 8.0;
-      const z = Math.floor(idx / 3) * -8.0;
+      const x = (idx % 3 - 1) * 10.0;
+      const z = Math.floor(idx / 3) * -10.0;
+
+      gltfScene.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+        }
+      });
 
       const group = new THREE.Group();
       group.add(gltfScene);
-      group.position.set(x, -minY, z);
+      group.position.set(x, getFieldWaveY(x, z, 0) - minY, z);
       scene.add(group);
 
-      placedModels.push({ name: fileName, root: group });
+      placedModels.push({ name: fileName, root: group, baseOffsetY: -minY, x, z });
       refreshModelListUI();
     }
 
@@ -179,7 +265,7 @@
         gltfLoader.load(
           url,
           (gltf) => {
-            addGlbToScene(gltf.scene, file.name);
+            addGlbToField(gltf.scene, file.name);
             URL.revokeObjectURL(url);
           },
           undefined,
@@ -214,8 +300,16 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
+    const clock = new THREE.Clock();
     function animate() {
       requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      oceanUniforms.uTime.value = t;
+
+      for (const item of placedModels) {
+        item.root.position.y = getFieldWaveY(item.x, item.z, t) + item.baseOffsetY;
+      }
+
       controls.update();
       renderer.render(scene, camera);
     }
