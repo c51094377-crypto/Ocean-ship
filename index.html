@@ -26,7 +26,8 @@
       padding: 10px 12px;
       font-size: 12px;
       line-height: 1.5;
-      max-width: 340px;
+      max-width: 360px;
+      word-break: break-all;
     }
     #hud label, #hud button {
       display: inline-block;
@@ -38,6 +39,12 @@
       padding-left: 16px;
       max-height: 140px;
       overflow-y: auto;
+      word-break: normal;
+    }
+    .ref-url {
+      font-size: 10px;
+      opacity: 0.8;
+      margin-top: 4px;
     }
   </style>
   <script type="importmap">
@@ -52,6 +59,7 @@
 <body>
   <div id="hud">
     <div><strong>GLB World Engine</strong>（Ocean World 統合空間）</div>
+    <div id="ref-url-display" class="ref-url"></div>
     <label>
       GLB追加:
       <input id="glb-input" type="file" accept=".glb" multiple />
@@ -68,14 +76,23 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    // 1. URLハッシュパラメータの解析（基準URL仕様を維持）
-    const DEFAULT_PARAMS = {
-      q: 'Auto',
+    // 1. 基準URLをそのまま保持・使用（文字列分解・パラメータ解析は行わない）
+    const OCEAN_WORLD_BASE_URL =
+      'https://c51094377-crypto.github.io/Ocean-World-map-engine/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
+
+    const activeOceanUrl =
+      window.location.href.includes('Ocean-World-map-engine') && window.location.hash
+        ? window.location.href
+        : OCEAN_WORLD_BASE_URL;
+
+    document.getElementById('ref-url-display').textContent = `基準URL: ${activeOceanUrl}`;
+
+    // 基準URLの既定値（URL文字列をそのまま保持しつつエンジン内部へ適用）
+    const INIT_CAM = { cx: 0.0, cy: 11.0, cz: 40.0, tx: 0.0, ty: 2.5, tz: 0.0, fov: 55.0 };
+    const INIT_ENV = {
       time: 16.20,
       az: 215,
-      mphase: 0.88,
       stars: 1.15,
-      vol: 0.70,
       atmo: 1.00,
       cloud: 0.44,
       cdens: 1.25,
@@ -86,42 +103,10 @@
       chop: 1.40,
       foam: 1.20,
       clarity: 0.78,
-      rays: 1.25,
       wake: 1.25,
-      wkeep: 1.00,
-      cx: 0.00,
-      cy: 11.00,
-      cz: 40.00,
-      tx: 0.00,
-      ty: 2.50,
-      tz: 0.00,
       dpr: 1.50,
-      tm: 'aces',
-      exp: 1.05,
-      fov: 55.0,
-      pano: 3
+      exp: 1.05
     };
-
-    function parseHashParams() {
-      const rawHash = window.location.hash.startsWith('#')
-        ? window.location.hash.slice(1)
-        : window.location.hash;
-      const sp = new URLSearchParams(rawHash);
-      const env = { ...DEFAULT_PARAMS };
-      for (const [key, defVal] of Object.entries(DEFAULT_PARAMS)) {
-        if (!sp.has(key)) continue;
-        const val = sp.get(key);
-        if (typeof defVal === 'number') {
-          const num = Number(val);
-          if (!Number.isNaN(num)) env[key] = num;
-        } else {
-          env[key] = val;
-        }
-      }
-      return env;
-    }
-
-    const envConfig = parseHashParams();
 
     // 2. 共通3Dワールド空間・レンダラー・共通カメラの初期化
     const scene = new THREE.Scene();
@@ -130,36 +115,35 @@
       antialias: true,
       powerPreference: 'high-performance'
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, envConfig.dpr));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, INIT_ENV.dpr));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping =
-      envConfig.tm === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
-    renderer.toneMappingExposure = envConfig.exp;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = INIT_ENV.exp;
     document.body.appendChild(renderer.domElement);
 
     const camera = new THREE.PerspectiveCamera(
-      envConfig.fov,
+      INIT_CAM.fov,
       window.innerWidth / window.innerHeight,
       0.1,
       4000
     );
-    camera.position.set(envConfig.cx, envConfig.cy, envConfig.cz);
+    camera.position.set(INIT_CAM.cx, INIT_CAM.cy, INIT_CAM.cz);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(envConfig.tx, envConfig.ty, envConfig.tz);
+    controls.target.set(INIT_CAM.tx, INIT_CAM.ty, INIT_CAM.tz);
     controls.enableDamping = true;
     controls.update();
 
     // 3. 光源・大気・星空・雲・海洋（Ocean World統合モジュール）
-    const ambientLight = new THREE.AmbientLight(0x88aacc, 0.65 * envConfig.atmo);
+    const ambientLight = new THREE.AmbientLight(0x88aacc, 0.65 * INIT_ENV.atmo);
     scene.add(ambientLight);
 
-    const sunLight = new THREE.DirectionalLight(0xffe4be, 2.2 * envConfig.atmo);
-    const azRad = THREE.MathUtils.degToRad(envConfig.az);
+    const sunLight = new THREE.DirectionalLight(0xffe4be, 2.2 * INIT_ENV.atmo);
+    const azRad = THREE.MathUtils.degToRad(INIT_ENV.az);
     const elevRad = THREE.MathUtils.degToRad(
-      Math.max(5, Math.sin(((envConfig.time - 6) / 12) * Math.PI) * 55)
+      Math.max(5, Math.sin(((INIT_ENV.time - 6) / 12) * Math.PI) * 55)
     );
     const sunDist = 200;
     sunLight.position.set(
@@ -171,7 +155,7 @@
     sunLight.shadow.mapSize.set(2048, 2048);
     scene.add(sunLight);
 
-    // 星空（starsパラメータ反映）
+    // 星空
     function createStarField(starFactor) {
       const count = Math.floor(1500 * Math.max(0, starFactor));
       const positions = new Float32Array(count * 3);
@@ -196,17 +180,16 @@
       });
       return new THREE.Points(geo, mat);
     }
-    const starField = createStarField(envConfig.stars);
-    scene.add(starField);
+    scene.add(createStarField(INIT_ENV.stars));
 
-    // 大気・雲ドーム（atmo, cloud, cdens, cspeed反映）
+    // 大気・雲ドーム
     const skyUniforms = {
       uTime: { value: 0 },
       uSunDir: { value: sunLight.position.clone().normalize() },
-      uAtmo: { value: envConfig.atmo },
-      uCloud: { value: envConfig.cloud },
-      uCloudDens: { value: envConfig.cdens },
-      uCloudSpeed: { value: envConfig.cspeed }
+      uAtmo: { value: INIT_ENV.atmo },
+      uCloud: { value: INIT_ENV.cloud },
+      uCloudDens: { value: INIT_ENV.cdens },
+      uCloudSpeed: { value: INIT_ENV.cspeed }
     };
 
     const skyDome = new THREE.Mesh(
@@ -280,29 +263,28 @@
     );
     scene.add(skyDome);
 
-    // 海洋サーフェス（wave, chop, wind, wdir, foam, clarity, wake反映）
-    const wdirRad = THREE.MathUtils.degToRad(envConfig.wdir);
+    // 海洋サーフェス
+    const wdirRad = THREE.MathUtils.degToRad(INIT_ENV.wdir);
     const windDirVec = new THREE.Vector2(Math.sin(wdirRad), Math.cos(wdirRad)).normalize();
 
     const oceanUniforms = {
       uTime: { value: 0 },
       uSunDir: { value: sunLight.position.clone().normalize() },
       uWindDir: { value: windDirVec },
-      uWind: { value: envConfig.wind },
-      uWave: { value: envConfig.wave },
-      uChop: { value: envConfig.chop },
-      uFoam: { value: envConfig.foam },
-      uClarity: { value: envConfig.clarity },
-      uWake: { value: envConfig.wake }
+      uWind: { value: INIT_ENV.wind },
+      uWave: { value: INIT_ENV.wave },
+      uChop: { value: INIT_ENV.chop },
+      uFoam: { value: INIT_ENV.foam },
+      uClarity: { value: INIT_ENV.clarity },
+      uWake: { value: INIT_ENV.wake }
     };
 
-    // 海面高さ評価関数（GLBモデルの海面基準配置・浮遊調整用）
     function sampleWaveHeight(x, z, timeSec) {
       const p = new THREE.Vector2(x, z);
-      const phase1 = p.dot(windDirVec) * 0.35 + timeSec * (1.2 + envConfig.wind * 0.6);
+      const phase1 = p.dot(windDirVec) * 0.35 + timeSec * (1.2 + INIT_ENV.wind * 0.6);
       const phase2 = x * 0.65 - z * 0.48 + timeSec * 1.8;
-      const h1 = Math.sin(phase1) * 0.45 * envConfig.wave;
-      const h2 = Math.sin(phase2) * 0.18 * envConfig.chop;
+      const h1 = Math.sin(phase1) * 0.45 * INIT_ENV.wave;
+      const h2 = Math.sin(phase2) * 0.18 * INIT_ENV.chop;
       return h1 + h2;
     }
 
@@ -379,7 +361,7 @@
 
     // 4. GLBモデル管理（複数配置・アップロード・海面基準配置）
     const gltfLoader = new GLTFLoader();
-    const placedModels = []; // { name, root, baseOffsetY, x, z }
+    const placedModels = [];
     const modelListEl = document.getElementById('model-list');
 
     function refreshModelListUI() {
@@ -403,7 +385,7 @@
     function addGlbObjectToWorld(gltfScene, fileName) {
       const box = new THREE.Box3().setFromObject(gltfScene);
       const minY = Number.isFinite(box.min.y) ? box.min.y : 0;
-      const baseOffsetY = -minY; // 底面を基準0に揃える
+      const baseOffsetY = -minY;
 
       const index = placedModels.length;
       const spreadX = (index % 3 - 1) * 8.0;
@@ -452,10 +434,10 @@
     });
 
     document.getElementById('reset-cam-btn').addEventListener('click', () => {
-      camera.fov = envConfig.fov;
+      camera.fov = INIT_CAM.fov;
       camera.updateProjectionMatrix();
-      camera.position.set(envConfig.cx, envConfig.cy, envConfig.cz);
-      controls.target.set(envConfig.tx, envConfig.ty, envConfig.tz);
+      camera.position.set(INIT_CAM.cx, INIT_CAM.cy, INIT_CAM.cz);
+      controls.target.set(INIT_CAM.tx, INIT_CAM.ty, INIT_CAM.tz);
       controls.update();
     });
 
