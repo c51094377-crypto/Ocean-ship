@@ -2,8 +2,8 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GLB FPS & Camera Viewer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>GLB FPS Viewer</title>
   <style>
     * {
       box-sizing: border-box;
@@ -17,6 +17,7 @@
       overflow: hidden;
       width: 100vw;
       height: 100vh;
+      touch-action: none;
     }
     #toolbar {
       position: fixed;
@@ -24,9 +25,8 @@
       left: 16px;
       z-index: 10;
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       background: rgba(30, 33, 40, 0.88);
       backdrop-filter: blur(8px);
       padding: 10px 14px;
@@ -51,31 +51,13 @@
     #file-input {
       display: none;
     }
-    button {
-      padding: 8px 12px;
-      border-radius: 6px;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      background: #2b303b;
-      color: #f8fafc;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.2s;
-    }
-    button:hover:not(:disabled) {
-      background: #373e4d;
-    }
-    button:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
     #status {
       font-size: 13px;
       color: #cbd5e1;
-      max-width: 360px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      max-width: 380px;
     }
     #help {
       position: fixed;
@@ -94,6 +76,10 @@
     #canvas-container {
       width: 100%;
       height: 100%;
+      cursor: grab;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
     }
   </style>
 
@@ -110,13 +96,11 @@
   <div id="toolbar">
     <label class="file-label" for="file-input">.glbファイルを選択</label>
     <input type="file" id="file-input" accept=".glb,model/gltf-binary" />
-    <button id="btn-glb-cam" disabled>ファイル内カメラ (camera)</button>
-    <button id="btn-fps-cam" disabled>FPS視点 (WASD)</button>
     <span id="status">ファイルが選択されていません</span>
   </div>
 
   <div id="help">
-    FPS操作: <strong>WASD</strong> 移動 / <strong>Space</strong> ジャンプ / <strong>マウスドラッグ</strong>（またはクリックでポインターロック）視点回転 / <strong>R</strong> リセット
+    <strong>WASD</strong>: 移動 / <strong>画面ドラッグ</strong>: 首を回す（視点回転） / <strong>Space</strong>: ジャンプ / <strong>R</strong>: 初期位置へ戻る
   </div>
 
   <div id="canvas-container"></div>
@@ -125,7 +109,7 @@
     import * as THREE from 'three';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    const EYE_OFFSET_Y = 1.81; // 目線の高さ（レイキャスト基準: Y - 1.81 が足元）
+    const EYE_OFFSET_Y = 1.81; // レイキャスト基準: Y - 1.81 が足元
     const PLAYER_RADIUS = 0.35;
     const MOVE_SPEED = 4.5;
     const GRAVITY = 20.0;
@@ -133,30 +117,25 @@
 
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('file-input');
-    const btnGlbCam = document.getElementById('btn-glb-cam');
-    const btnFpsCam = document.getElementById('btn-fps-cam');
     const statusEl = document.getElementById('status');
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1e222a);
 
-    // FPS用カメラ（ヨー・ピッチ管理のため親オブジェクトを用意）
-    const fpsCamera = new THREE.PerspectiveCamera(
-      70,
+    // FPS視点用リグ（yawObject = 左右の首振り / pitchObject = 上下の首振り）
+    const yawObject = new THREE.Object3D();
+    const pitchObject = new THREE.Object3D();
+    yawObject.add(pitchObject);
+    scene.add(yawObject);
+
+    // 既定のカメラ（GLB内に "camera" があればそれを使う）
+    const fallbackCamera = new THREE.PerspectiveCamera(
+      75,
       window.innerWidth / window.innerHeight,
       0.05,
       1000
     );
-    const yawObject = new THREE.Object3D();
-    const pitchObject = new THREE.Object3D();
-    yawObject.add(pitchObject);
-    pitchObject.add(fpsCamera);
-    scene.add(yawObject);
-
-    // GLB内「camera」用フォールバックカメラ
-    let glbCamera = null;
-    let activeCamera = fpsCamera;
-    let cameraMode = 'fps'; // 'glb' | 'fps'
+    let activeCamera = fallbackCamera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -178,13 +157,13 @@
     const grid = new THREE.GridHelper(20, 20, 0x475569, 0x2c323d);
     scene.add(grid);
 
-    // モデルと当たり判定対象メッシュ群
     let currentModel = null;
     let currentObjectUrl = null;
     let collidableMeshes = [];
-    let spawnPosition = new THREE.Vector3(0, EYE_OFFSET_Y + 1, 5);
+    let initialSpawnPos = new THREE.Vector3(0, EYE_OFFSET_Y + 1, 4);
+    let initialYaw = 0;
+    let initialPitch = 0;
 
-    // プレイヤー状態（yawObject.position.y を目線高さとする）
     let velocityY = 0;
     let isGrounded = false;
     const keys = new Set();
@@ -193,7 +172,6 @@
     const raycaster = new THREE.Raycaster();
     const downDir = new THREE.Vector3(0, -1, 0);
 
-    // 全メッシュを収集し、ワールド行列を更新
     function collectMeshes(root) {
       root.updateMatrixWorld(true);
       const meshes = [];
@@ -205,74 +183,72 @@
       return meshes;
     }
 
-    // GLB内から名前が "camera"（大文字小文字問わず完全一致優先、なければ部分一致）のカメラを検索
-    function findNamedCamera(root) {
-      let exactMatch = null;
-      let fallbackMatch = null;
-
+    function findCameraNamedCamera(root) {
+      let exact = null;
+      let partial = null;
       root.traverse((obj) => {
         if (obj.isCamera) {
-          const lower = (obj.name || '').toLowerCase();
-          if (lower === 'camera' && !exactMatch) {
-            exactMatch = obj;
-          } else if (lower.includes('camera') && !fallbackMatch) {
-            fallbackMatch = obj;
+          const name = (obj.name || '').trim().toLowerCase();
+          if (name === 'camera' && !exact) {
+            exact = obj;
+          } else if (name.includes('camera') && !partial) {
+            partial = obj;
           }
         }
       });
-
-      return exactMatch || fallbackMatch;
+      return exact || partial;
     }
 
-    function updateCameraAspect() {
+    function updateAspect() {
       const aspect = window.innerWidth / window.innerHeight;
-      fpsCamera.aspect = aspect;
-      fpsCamera.updateProjectionMatrix();
-
-      if (glbCamera && glbCamera.isPerspectiveCamera) {
-        glbCamera.aspect = aspect;
-        glbCamera.updateProjectionMatrix();
+      if (activeCamera && activeCamera.isPerspectiveCamera) {
+        activeCamera.aspect = aspect;
+        activeCamera.updateProjectionMatrix();
       }
     }
 
-    function setCameraMode(mode) {
-      if (mode === 'glb' && glbCamera) {
-        cameraMode = 'glb';
-        activeCamera = glbCamera;
-        updateCameraAspect();
-        btnGlbCam.style.background = '#2563eb';
-        btnFpsCam.style.background = '#2b303b';
-        statusEl.textContent = `カメラ切替: GLB内 "${glbCamera.name || 'camera'}"`;
+    // GLB内の "camera" を自動選択し、FPSリグ（yaw/pitch）にアタッチしてFPS歩行を有効化
+    function attachCameraToFPSRig(targetCam) {
+      // 以前のカメラを親から外す
+      if (activeCamera && activeCamera.parent) {
+        activeCamera.parent.remove(activeCamera);
+      }
+
+      // pitchObject のローカル回転をリセット
+      pitchObject.children.slice().forEach((child) => pitchObject.remove(child));
+
+      if (targetCam) {
+        targetCam.position.set(0, 0, 0);
+        targetCam.rotation.set(0, 0, 0);
+        pitchObject.add(targetCam);
+        activeCamera = targetCam;
       } else {
-        cameraMode = 'fps';
-        activeCamera = fpsCamera;
-        updateCameraAspect();
-        btnFpsCam.style.background = '#2563eb';
-        btnGlbCam.style.background = glbCamera ? '#2b303b' : '#2b303b';
-        statusEl.textContent = 'カメラ切替: FPS視点 (WASD)';
+        fallbackCamera.position.set(0, 0, 0);
+        fallbackCamera.rotation.set(0, 0, 0);
+        pitchObject.add(fallbackCamera);
+        activeCamera = fallbackCamera;
       }
+
+      updateAspect();
     }
 
-    // 指定XZ座標の地面高さを、目線Yから Y - 1.81 を基準とした下向きレイキャストで取得
+    // Y - 1.81 を足元基準とした下向きレイキャストで床高さを取得
     function sampleGroundHeight(x, eyeY, z) {
       if (collidableMeshes.length === 0) return null;
 
-      // レイの始点をやや上にとり、足元（eyeY - EYE_OFFSET_Y）付近の床を確実に検出
-      const rayOriginY = eyeY + 0.5;
+      const currentFeetY = eyeY - EYE_OFFSET_Y;
+      const rayOriginY = Math.max(eyeY + 0.5, currentFeetY + 1.0);
       raycaster.set(new THREE.Vector3(x, rayOriginY, z), downDir);
       raycaster.near = 0;
-      raycaster.far = 200;
+      raycaster.far = 250;
 
       const hits = raycaster.intersectObjects(collidableMeshes, false);
       if (hits.length === 0) return null;
 
-      // 現在の足元（eyeY - EYE_OFFSET_Y）より少し上〜下にある最も高い床面を採用
-      const currentFeetY = eyeY - EYE_OFFSET_Y;
       let bestGroundY = null;
-
       for (const hit of hits) {
         const y = hit.point.y;
-        // 段差登坂許容（0.6m以内）または落下中の床
+        // 現在の足元より少し高い段差（0.6m以内）または足元以下の床面を検出
         if (y <= currentFeetY + 0.6) {
           if (bestGroundY === null || y > bestGroundY) {
             bestGroundY = y;
@@ -280,7 +256,6 @@
         }
       }
 
-      // 該当するものがなければ一番近いヒットを採用
       if (bestGroundY === null) {
         bestGroundY = hits[0].point.y;
       }
@@ -288,12 +263,12 @@
       return bestGroundY;
     }
 
-    // 水平移動時の壁・障害物当たり判定（前後左右＋斜め方向のレイキャストで押し戻し）
+    // 全メッシュに対する水平方向の当たり判定
     function resolveHorizontalCollisions(pos, eyeY) {
       if (collidableMeshes.length === 0) return;
 
-      // 目線高さと足元付近の2高さでレイ判定して壁・メッシュを検出
-      const checkHeights = [eyeY - 0.3, eyeY - EYE_OFFSET_Y + 0.4];
+      const feetY = eyeY - EYE_OFFSET_Y;
+      const checkHeights = [eyeY - 0.25, feetY + 0.45];
       const directions = [
         new THREE.Vector3(1, 0, 0),
         new THREE.Vector3(-1, 0, 0),
@@ -323,11 +298,10 @@
       }
     }
 
-    // 初期スポーン位置の設定
-    function resetPlayerToSpawn() {
-      yawObject.position.copy(spawnPosition);
-      yawObject.rotation.set(0, 0, 0);
-      pitchObject.rotation.set(0, 0, 0);
+    function resetPosition() {
+      yawObject.position.copy(initialSpawnPos);
+      yawObject.rotation.set(0, initialYaw, 0);
+      pitchObject.rotation.set(initialPitch, 0, 0);
       velocityY = 0;
       isGrounded = false;
 
@@ -342,7 +316,6 @@
       }
     }
 
-    // GLBファイル読み込み
     fileInput.addEventListener('change', (event) => {
       const file = event.target.files?.[0];
       if (!file) return;
@@ -357,10 +330,7 @@
         URL.revokeObjectURL(currentObjectUrl);
       }
 
-      glbCamera = null;
       collidableMeshes = [];
-      btnGlbCam.disabled = true;
-      btnFpsCam.disabled = true;
 
       currentObjectUrl = URL.createObjectURL(file);
 
@@ -371,30 +341,43 @@
           scene.add(currentModel);
 
           collidableMeshes = collectMeshes(currentModel);
-          glbCamera = findNamedCamera(currentModel);
+          const foundCam = findCameraNamedCamera(currentModel);
 
-          // モデルのバウンディングボックスからスポーン位置を算出
-          const box = new THREE.Box3().setFromObject(currentModel);
-          if (!box.isEmpty()) {
-            const center = box.getCenter(new THREE.Vector3());
-            const size = box.getSize(new THREE.Vector3());
-            const zOffset = Math.max(size.z * 0.6, 2.0);
-            spawnPosition.set(center.x, box.max.y + EYE_OFFSET_Y, center.z + zOffset);
+          if (foundCam) {
+            currentModel.updateMatrixWorld(true);
+            const worldPos = new THREE.Vector3();
+            const worldQuat = new THREE.Quaternion();
+            foundCam.getWorldPosition(worldPos);
+            foundCam.getWorldQuaternion(worldQuat);
+
+            const euler = new THREE.Euler().setFromQuaternion(worldQuat, 'YXZ');
+            initialSpawnPos.copy(worldPos);
+            initialYaw = euler.y;
+            initialPitch = euler.x;
+
+            attachCameraToFPSRig(foundCam);
+            statusEl.textContent = `自動切替: "${foundCam.name || 'camera'}" (FPS歩行有効)`;
           } else {
-            spawnPosition.set(0, EYE_OFFSET_Y + 1, 4);
+            const box = new THREE.Box3().setFromObject(currentModel);
+            if (!box.isEmpty()) {
+              const center = box.getCenter(new THREE.Vector3());
+              const size = box.getSize(new THREE.Vector3());
+              initialSpawnPos.set(
+                center.x,
+                box.max.y + EYE_OFFSET_Y,
+                center.z + Math.max(size.z * 0.6, 2.0)
+              );
+            } else {
+              initialSpawnPos.set(0, EYE_OFFSET_Y + 1, 4);
+            }
+            initialYaw = 0;
+            initialPitch = 0;
+
+            attachCameraToFPSRig(null);
+            statusEl.textContent = `"camera" 未検出 → 標準カメラでFPS歩行有効 (${file.name})`;
           }
 
-          resetPlayerToSpawn();
-          btnFpsCam.disabled = false;
-
-          if (glbCamera) {
-            btnGlbCam.disabled = false;
-            // 要望通り「camera」という名前のファイル内カメラに切り替え
-            setCameraMode('glb');
-          } else {
-            setCameraMode('fps');
-            statusEl.textContent = `表示中 (${file.name}) ※ "camera" が見つからないためFPS視点`;
-          }
+          resetPosition();
         },
         undefined,
         (error) => {
@@ -404,21 +387,13 @@
       );
     });
 
-    btnGlbCam.addEventListener('click', () => {
-      if (glbCamera) setCameraMode('glb');
-    });
-
-    btnFpsCam.addEventListener('click', () => {
-      setCameraMode('fps');
-    });
-
-    // キーボード入力
+    // キーボード操作
     window.addEventListener('keydown', (e) => {
       keys.add(e.code);
       if (e.code === 'KeyR') {
-        resetPlayerToSpawn();
+        resetPosition();
       }
-      if (e.code === 'Space' && cameraMode === 'fps' && isGrounded) {
+      if (e.code === 'Space' && isGrounded) {
         velocityY = JUMP_SPEED;
         isGrounded = false;
       }
@@ -428,60 +403,46 @@
       keys.delete(e.code);
     });
 
-    // マウス視点操作（ドラッグ＋ポインターロック両対応）
-    let isDragging = false;
-    let prevMouseX = 0;
-    let prevMouseY = 0;
+    // 画面ドラッグ／タッチ操作で「首を回す」ように視点回転
+    let isPointerDragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    const lookSensitivity = 0.003;
 
-    renderer.domElement.addEventListener('mousedown', (e) => {
-      if (cameraMode !== 'fps') return;
-      isDragging = true;
-      prevMouseX = e.clientX;
-      prevMouseY = e.clientY;
-    });
-
-    window.addEventListener('mouseup', () => {
-      isDragging = false;
-    });
-
-    window.addEventListener('mousemove', (e) => {
-      if (cameraMode !== 'fps') return;
-
-      let dx = 0;
-      let dy = 0;
-
-      if (document.pointerLockElement === renderer.domElement) {
-        dx = e.movementX || 0;
-        dy = e.movementY || 0;
-      } else if (isDragging) {
-        dx = e.clientX - prevMouseX;
-        dy = e.clientY - prevMouseY;
-        prevMouseX = e.clientX;
-        prevMouseY = e.clientY;
-      } else {
-        return;
-      }
-
-      const sensitivity = 0.0024;
-      yawObject.rotation.y -= dx * sensitivity;
-      pitchObject.rotation.x -= dy * sensitivity;
+    function rotateHead(dx, dy) {
+      yawObject.rotation.y -= dx * lookSensitivity;
+      pitchObject.rotation.x -= dy * lookSensitivity;
       pitchObject.rotation.x = Math.max(
-        -Math.PI / 2 + 0.01,
-        Math.min(Math.PI / 2 - 0.01, pitchObject.rotation.x)
+        -Math.PI / 2 + 0.02,
+        Math.min(Math.PI / 2 - 0.02, pitchObject.rotation.x)
       );
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      isPointerDragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
     });
 
-    renderer.domElement.addEventListener('click', () => {
-      if (cameraMode === 'fps' && document.pointerLockElement !== renderer.domElement) {
-        renderer.domElement.requestPointerLock?.();
-      }
+    window.addEventListener('pointermove', (e) => {
+      if (!isPointerDragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      rotateHead(dx, dy);
     });
 
-    // FPS物理・移動更新
+    window.addEventListener('pointerup', () => {
+      isPointerDragging = false;
+    });
+
+    window.addEventListener('pointercancel', () => {
+      isPointerDragging = false;
+    });
+
+    // FPS歩行・重力・当たり判定の更新
     function updateFPS(dt) {
-      if (cameraMode !== 'fps') return;
-
-      // 前後左右入力ベクトル（カメラのヨー向き基準）
       let forwardInput = 0;
       let rightInput = 0;
       if (keys.has('KeyW') || keys.has('ArrowUp')) forwardInput += 1;
@@ -517,7 +478,7 @@
       velocityY -= GRAVITY * dt;
       yawObject.position.y += velocityY * dt;
 
-      // レイキャストによる地面判定（目線Yから Y - 1.81 を足元基準として接地判定）
+      // レイキャスト基準（Y - 1.81 が足元）による接地判定
       const groundY = sampleGroundHeight(
         yawObject.position.x,
         yawObject.position.y,
@@ -538,10 +499,9 @@
       }
     }
 
-    // リサイズ対応
     window.addEventListener('resize', () => {
       renderer.setSize(window.innerWidth, window.innerHeight);
-      updateCameraAspect();
+      updateAspect();
     });
 
     let lastTime = performance.now();
