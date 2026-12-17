@@ -176,7 +176,7 @@
 
   <div id="glb-manager-panel">
     <div class="glb-title">
-      <span>GLB World Models</span>
+      <span>GLB World Models (Sea Y=0)</span>
       <span id="glb-count-badge">0</span>
     </div>
     <input id="glb-file-input" type="file" accept=".glb,.gltf" multiple />
@@ -209,6 +209,7 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
     import GUI from 'lil-gui';
 
+    const OCEAN_BASE_Y = 0.0;
     const MIN_WIND_SPEED = 0.2;
     const FLAG_FLUTTER_START_WIND = 0.5;
 
@@ -1261,7 +1262,7 @@
     scene.add(skyMesh);
 
     // ==========================================
-    // 9. 非規則オーシャン＆波の衝突・航海航跡シミュレーションシェーダー
+    // 9. 非規則オーシャン（生成基準座標 Y = 0）＆波の衝突・航海航跡シミュレーションシェーダー
     // ==========================================
     function createOceanGeometry(size = 2400, segments = 240) {
       const geo = new THREE.PlaneGeometry(size, size, segments, segments);
@@ -1274,7 +1275,7 @@
         let z = pos.getZ(i) / half;
         const sx = Math.sign(x) * Math.pow(Math.abs(x), 1.65) * half;
         const sz = Math.sign(z) * Math.pow(Math.abs(z), 1.65) * half;
-        pos.setXYZ(i, sx, 0, sz);
+        pos.setXYZ(i, sx, OCEAN_BASE_Y, sz);
       }
       pos.needsUpdate = true;
       return geo;
@@ -1445,6 +1446,7 @@
 
         void main() {
           vec4 worldBase = modelMatrix * vec4(position, 1.0);
+          worldBase.y = 0.0;
           vec2 rawP = worldBase.xz;
           float effWind = max(uWindSpeed, 0.2);
           float calmFactor = smoothstep(0.2, 0.55, effWind);
@@ -1710,6 +1712,7 @@
     });
 
     const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+    oceanMesh.position.y = OCEAN_BASE_Y;
     scene.add(oceanMesh);
 
     // ==========================================
@@ -1798,7 +1801,7 @@
     };
 
     // ==========================================
-    // 10-B. GLB World Engine 複数GLBモデル管理＆海面基準配置システム
+    // 10-B. GLB World Engine 複数GLBモデル管理＆海面（Y=0基準）配置システム
     // ==========================================
     const gltfLoader = new GLTFLoader();
     const glbEntries = [];
@@ -1990,9 +1993,9 @@
       for (let i = 0; i < MAX_WAKE_POINTS; i++) {
         if (i < count) {
           const s = wakeSamples[i];
-          wakePointsArray[i].set(s.x, 0, s.z, s.t);
+          wakePointsArray[i].set(s.x, OCEAN_BASE_Y, s.z, s.t);
         } else {
-          wakePointsArray[i].set(0, 0, -9999, 0);
+          wakePointsArray[i].set(0, OCEAN_BASE_Y, -9999, 0);
         }
       }
       uniforms.uWakeCount.value = count;
@@ -2068,7 +2071,6 @@
       if (registeredFlagMeshes.length === 0) return;
 
       const wind = clampWindSpeed(params.windSpeed);
-      // 風速 0.5 未満は垂れ下がり（droopFactor = 1.0）、0.5 以上で徐々にたなびき始める
       const flutterRatio = THREE.MathUtils.clamp((wind - FLAG_FLUTTER_START_WIND) / 0.85, 0.0, 1.0);
       const droopFactor = 1.0 - flutterRatio;
       const flutterPower = flutterRatio * Math.min(wind / 1.1, 2.0);
@@ -2092,22 +2094,18 @@
           const bz = basePositions[idx + 2];
 
           const coord = useXAxis ? bx : bz;
-          // 0.0 = ポール根元（固定）、1.0 = 旗の先端
           const t = THREE.MathUtils.clamp((coord - minCoord) / span, 0.0, 1.0);
           const hangCurve = Math.pow(t, 1.15);
           const bendWeight = t * t;
 
-          // 風速 0.5 以上で始まる進行波（たなびき）
           const wavePhase = t * 7.5 - elapsed * (2.2 + wind * 5.2) + i * 1.7;
           const waveAmp = bendWeight * 0.24 * flutterPower;
           const ripple = Math.sin(wavePhase) * waveAmp;
           const crossRipple = Math.cos(wavePhase * 0.72 + 1.1) * waveAmp * 0.55;
 
-          // 垂れ下がり時（IMG_2121.webpのようにポールから真下へ布が沿って垂れる）
           const hangDepth = hangCurve * (span * 0.94) * droopFactor;
           const hangSway = Math.sin(elapsed * 1.6 + t * 3.2 + i) * hangCurve * 0.06 * droopFactor;
 
-          // 風速 0.5 以上で風下方向へたなびいて持ち上がる変位
           const windPush = bendWeight * (span * 0.28) * Math.min(wind, 1.5) * flutterRatio;
           const windLift = bendWeight * (span * 0.14) * Math.min(wind, 1.2) * flutterRatio;
 
@@ -2132,7 +2130,6 @@
       }
     }
 
-    // 3Dモデル内に「旗」メッシュがある場合を想定したサンプル旗モデル生成関数（UIボタンから配置可能）
     function spawnSampleFlagModel() {
       const existing = scene.getObjectByName('3Dモデル_港の旗');
       if (existing) {
@@ -2233,7 +2230,7 @@
     scene.add(marineSnow);
 
     // ==========================================
-    // 12. CPU側 波高サンプリング
+    // 12. CPU側 波高サンプリング（基準高さ Y = 0）
     // ==========================================
     function getExactWaveHeight(x, z, time) {
       const effWind = clampWindSpeed(params.windSpeed);
@@ -2245,7 +2242,7 @@
       const wz = z + Math.cos(x * 0.011 - z * 0.019 - t * 0.20) * 8.5;
       const windAngleOffset = THREE.MathUtils.degToRad(params.windDirection) - 0.42;
 
-      let y = 0;
+      let y = OCEAN_BASE_Y;
       let wavelength = 92.0;
       let steepness = 0.14;
       for (let i = 0; i < 11; i++) {
@@ -2304,6 +2301,7 @@
         oceanMesh.geometry.dispose();
         oceanMesh.geometry = createOceanGeometry(2400, 320);
       }
+      oceanMesh.position.y = OCEAN_BASE_Y;
       renderer.setSize(window.innerWidth, window.innerHeight);
     }
 
@@ -2541,13 +2539,13 @@
 
       const waveYAtCam = getExactWaveHeight(camera.position.x, camera.position.z, elapsed);
       const depth = waveYAtCam - camera.position.y;
-      const isUnderwater = depth > 0.0;
+      const isUnderwater = depth > OCEAN_BASE_Y;
 
       const submergeBlend = THREE.MathUtils.smoothstep(depth, -0.35, 0.45);
 
       uniforms.uIsUnderwater.value = isUnderwater ? 1.0 : 0.0;
       uniforms.uSubmergeBlend.value = submergeBlend;
-      uniforms.uCameraDepth.value = Math.max(depth, 0.0);
+      uniforms.uCameraDepth.value = Math.max(depth, OCEAN_BASE_Y);
 
       oceanAudio.update(dt, isUnderwater);
 
