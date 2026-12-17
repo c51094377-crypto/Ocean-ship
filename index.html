@@ -11,9 +11,33 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #07131f;
+      background: #000000;
       color: #eef6ff;
       font-family: sans-serif;
+    }
+    #world-stage {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+    #ocean-source-frame {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+      z-index: 2;
+      pointer-events: auto;
+    }
+    #glb-layer-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 3;
+      pointer-events: none;
     }
     #hud {
       position: fixed;
@@ -26,7 +50,7 @@
       padding: 10px 12px;
       font-size: 12px;
       line-height: 1.5;
-      max-width: 340px;
+      max-width: 320px;
     }
     #hud label, #hud button {
       display: inline-block;
@@ -39,12 +63,6 @@
       max-height: 140px;
       overflow-y: auto;
     }
-    .base-url-note {
-      font-size: 10px;
-      opacity: 0.75;
-      word-break: break-all;
-      margin-top: 4px;
-    }
   </style>
   <script type="importmap">
     {
@@ -56,9 +74,17 @@
   </script>
 </head>
 <body>
+  <div id="world-stage">
+    <iframe
+      id="ocean-source-frame"
+      src="https://c51094377-crypto.github.io/Ocean-World-map-engine/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3"
+      allow="autoplay; fullscreen"
+    ></iframe>
+    <canvas id="glb-layer-canvas"></canvas>
+  </div>
+
   <div id="hud">
     <div><strong>GLB World Engine</strong></div>
-    <div id="base-url-text" class="base-url-note"></div>
     <label>
       GLB追加:
       <input id="glb-input" type="file" accept=".glb" multiple />
@@ -75,344 +101,39 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    // 基準URLをそのまま保持（分解・解析なし）
-    const OCEAN_WORLD_URL =
-      'https://c51094377-crypto.github.io/Ocean-World-map-engine/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
-
-    document.getElementById('base-url-text').textContent = `基準URL: ${OCEAN_WORLD_URL}`;
-
-    const INIT_CAM = { cx: 0.0, cy: 11.0, cz: 40.0, tx: 0.0, ty: 2.5, tz: 0.0, fov: 55.0 };
-    const INIT_ENV = {
-      az: 215,
-      stars: 1.15,
-      atmo: 1.00,
-      cloud: 0.44,
-      cdens: 1.25,
-      cspeed: 1.0,
-      wind: 1.15,
-      wdir: 35,
-      wave: 1.00,
-      chop: 1.40,
-      foam: 1.20,
-      clarity: 0.78,
-      wake: 1.25,
-      dpr: 1.50,
-      exp: 1.05
-    };
+    const glbCanvas = document.getElementById('glb-layer-canvas');
+    const renderer = new THREE.WebGLRenderer({
+      canvas: glbCanvas,
+      alpha: true,
+      antialias: true
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
 
     const scene = new THREE.Scene();
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance'
-    });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, INIT_ENV.dpr));
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = INIT_ENV.exp;
-    document.body.appendChild(renderer.domElement);
-
     const camera = new THREE.PerspectiveCamera(
-      INIT_CAM.fov,
+      55.0,
       window.innerWidth / window.innerHeight,
       0.1,
       4000
     );
-    camera.position.set(INIT_CAM.cx, INIT_CAM.cy, INIT_CAM.cz);
+    camera.position.set(0.0, 11.0, 40.0);
 
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(INIT_CAM.tx, INIT_CAM.ty, INIT_CAM.tz);
+    const controls = new OrbitControls(camera, glbCanvas);
+    controls.target.set(0.0, 2.5, 0.0);
     controls.enableDamping = true;
     controls.update();
 
-    const ambientLight = new THREE.AmbientLight(0x88aacc, 0.7 * INIT_ENV.atmo);
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
     scene.add(ambientLight);
 
-    const sunLight = new THREE.DirectionalLight(0xffe6c2, 2.4 * INIT_ENV.atmo);
-    const azRad = THREE.MathUtils.degToRad(INIT_ENV.az);
-    const elevRad = THREE.MathUtils.degToRad(26);
-    const sunDist = 240;
-    sunLight.position.set(
-      Math.cos(elevRad) * Math.sin(azRad) * sunDist,
-      Math.sin(elevRad) * sunDist,
-      Math.cos(elevRad) * Math.cos(azRad) * sunDist
-    );
-    sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(2048, 2048);
-    scene.add(sunLight);
+    const dirLight = new THREE.DirectionalLight(0xfff0d8, 2.0);
+    dirLight.position.set(-80, 110, -120);
+    scene.add(dirLight);
 
-    // 星空
-    function createStarField(starFactor) {
-      const count = Math.floor(1500 * Math.max(0, starFactor));
-      const positions = new Float32Array(count * 3);
-      for (let i = 0; i < count; i++) {
-        const u = Math.random();
-        const v = Math.random();
-        const theta = u * 2.0 * Math.PI;
-        const phi = Math.acos(2.0 * v - 1.0);
-        const r = 1600;
-        positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-        positions[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 60;
-        positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      const mat = new THREE.PointsMaterial({
-        color: 0xffffff,
-        size: 2.0,
-        transparent: true,
-        opacity: Math.min(1, 0.8 * starFactor),
-        depthWrite: false
-      });
-      return new THREE.Points(geo, mat);
-    }
-    scene.add(createStarField(INIT_ENV.stars));
-
-    // 大気・雲ドーム
-    const skyUniforms = {
-      uTime: { value: 0 },
-      uSunDir: { value: sunLight.position.clone().normalize() },
-      uAtmo: { value: INIT_ENV.atmo },
-      uCloud: { value: INIT_ENV.cloud },
-      uCloudDens: { value: INIT_ENV.cdens },
-      uCloudSpeed: { value: INIT_ENV.cspeed }
-    };
-
-    const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(1800, 64, 40),
-      new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: skyUniforms,
-        vertexShader: /* glsl */ `
-          varying vec3 vWorldPos;
-          void main() {
-            vec4 wp = modelMatrix * vec4(position, 1.0);
-            vWorldPos = wp.xyz;
-            gl_Position = projectionMatrix * viewMatrix * wp;
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          uniform float uTime;
-          uniform vec3 uSunDir;
-          uniform float uAtmo;
-          uniform float uCloud;
-          uniform float uCloudDens;
-          uniform float uCloudSpeed;
-          varying vec3 vWorldPos;
-
-          float hash(vec2 p) {
-            return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-          }
-          float noise(vec2 p) {
-            vec2 i = floor(p);
-            vec2 f = fract(p);
-            vec2 u = f * f * (3.0 - 2.0 * f);
-            return mix(
-              mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
-              mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
-              u.y
-            );
-          }
-          float fbm(vec2 p) {
-            float v = 0.0;
-            float a = 0.5;
-            for (int i = 0; i < 5; i++) {
-              v += a * noise(p);
-              p *= 2.04;
-              a *= 0.5;
-            }
-            return v;
-          }
-
-          void main() {
-            vec3 dir = normalize(vWorldPos);
-            float h = clamp(dir.y, 0.0, 1.0);
-            vec3 horizonCol = vec3(0.46, 0.62, 0.78) * uAtmo;
-            vec3 zenithCol = vec3(0.08, 0.24, 0.52) * uAtmo;
-            vec3 col = mix(horizonCol, zenithCol, pow(h, 0.5));
-
-            vec3 sDir = normalize(uSunDir);
-            float sunAmt = max(dot(dir, sDir), 0.0);
-            col += vec3(1.0, 0.85, 0.60) * pow(sunAmt, 96.0) * 1.8 * uAtmo;
-            col += vec3(1.0, 0.78, 0.48) * pow(sunAmt, 10.0) * 0.25 * uAtmo;
-
-            if (dir.y > 0.01 && uCloud > 0.001) {
-              vec2 uv = dir.xz / (dir.y + 0.16) * 1.5 + vec2(uTime * 0.012 * uCloudSpeed, uTime * 0.006 * uCloudSpeed);
-              float c = fbm(uv);
-              float cloudMask = smoothstep(1.0 - clamp(uCloud * uCloudDens * 0.72, 0.08, 0.88), 0.92, c);
-              vec3 cloudCol = mix(vec3(0.58, 0.67, 0.78), vec3(1.0, 0.96, 0.90), pow(sunAmt, 6.0));
-              col = mix(col, cloudCol, cloudMask * clamp(uCloud * 1.1, 0.0, 1.0));
-            }
-            gl_FragColor = vec4(col, 1.0);
-          }
-        `
-      })
-    );
-    scene.add(skyDome);
-
-    // 海洋サーフェス（多層うねり・チョップ・白波・法線ディテール）
-    const wdirRad = THREE.MathUtils.degToRad(INIT_ENV.wdir);
-    const windDirVec = new THREE.Vector2(Math.sin(wdirRad), Math.cos(wdirRad)).normalize();
-
-    const oceanUniforms = {
-      uTime: { value: 0 },
-      uSunDir: { value: sunLight.position.clone().normalize() },
-      uWindDir: { value: windDirVec },
-      uWind: { value: INIT_ENV.wind },
-      uWave: { value: INIT_ENV.wave },
-      uChop: { value: INIT_ENV.chop },
-      uFoam: { value: INIT_ENV.foam },
-      uClarity: { value: INIT_ENV.clarity },
-      uWake: { value: INIT_ENV.wake }
-    };
-
-    function sampleWaveHeight(x, z, timeSec) {
-      const p = new THREE.Vector2(x, z);
-      const t = timeSec * (1.0 + INIT_ENV.wind * 0.45);
-      const d1 = p.dot(windDirVec) * 0.14 + t * 1.15;
-      const d2 = (x * 0.21 - z * 0.17) + t * 1.45;
-      const d3 = (x * 0.43 + z * 0.37) - t * 1.9;
-      const swell = Math.sin(d1) * 0.65 * INIT_ENV.wave;
-      const chop1 = Math.sin(d2) * 0.24 * INIT_ENV.chop;
-      const chop2 = Math.cos(d3) * 0.12 * INIT_ENV.chop;
-      return swell + chop1 + chop2;
-    }
-
-    const oceanGeo = new THREE.PlaneGeometry(2400, 2400, 320, 320);
-    oceanGeo.rotateX(-Math.PI / 2);
-
-    const oceanMat = new THREE.ShaderMaterial({
-      transparent: true,
-      uniforms: oceanUniforms,
-      vertexShader: /* glsl */ `
-        uniform float uTime;
-        uniform vec2 uWindDir;
-        uniform float uWind;
-        uniform float uWave;
-        uniform float uChop;
-        varying vec3 vWorldPos;
-        varying float vWaveHeight;
-
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          float t = uTime * (1.0 + uWind * 0.45);
-          float d1 = dot(wp.xz, uWindDir) * 0.14 + t * 1.15;
-          float d2 = (wp.x * 0.21 - wp.z * 0.17) + t * 1.45;
-          float d3 = (wp.x * 0.43 + wp.z * 0.37) - t * 1.9;
-
-          float h1 = sin(d1) * 0.65 * uWave;
-          float h2 = sin(d2) * 0.24 * uChop;
-          float h3 = cos(d3) * 0.12 * uChop;
-          float totalH = h1 + h2 + h3;
-
-          wp.y += totalH;
-          wp.x += cos(d1) * 0.16 * uChop * uWave;
-          wp.z += sin(d2) * 0.12 * uChop;
-
-          vWaveHeight = totalH;
-          vWorldPos = wp.xyz;
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform float uTime;
-        uniform vec3 uSunDir;
-        uniform float uWind;
-        uniform float uChop;
-        uniform float uFoam;
-        uniform float uClarity;
-        uniform float uWake;
-        varying vec3 vWorldPos;
-        varying float vWaveHeight;
-
-        float hash21(vec2 p) {
-          p = fract(p * vec2(234.34, 435.345));
-          p += dot(p, p + 34.23);
-          return fract(p.x * p.y);
-        }
-
-        float vnoise(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          vec2 u = f * f * (3.0 - 2.0 * f);
-          return mix(
-            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-            u.y
-          );
-        }
-
-        float fbmWater(vec2 p) {
-          float v = 0.0;
-          float a = 0.5;
-          mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
-          for (int i = 0; i < 5; i++) {
-            v += a * vnoise(p);
-            p = rot * p * 2.05;
-            a *= 0.5;
-          }
-          return v;
-        }
-
-        vec3 computeWaveNormal(vec2 xz, float timeSec) {
-          float eps = 0.25;
-          vec2 p = xz * 0.35 + vec2(timeSec * 0.45 * uWind, -timeSec * 0.35);
-          float hC = fbmWater(p);
-          float hX = fbmWater(p + vec2(eps, 0.0));
-          float hZ = fbmWater(p + vec2(0.0, eps));
-          float slope = 0.32 * uChop;
-          return normalize(vec3((hC - hX) * slope, 1.0, (hC - hZ) * slope));
-        }
-
-        void main() {
-          vec3 viewDir = normalize(cameraPosition - vWorldPos);
-          float dist = length(cameraPosition - vWorldPos);
-          vec3 n = computeWaveNormal(vWorldPos.xz, uTime);
-
-          vec3 deepCol = vec3(0.012, 0.08, 0.16);
-          vec3 shallowCol = vec3(0.03, 0.28, 0.38);
-          vec3 waterCol = mix(deepCol, shallowCol, clamp(uClarity, 0.0, 1.0));
-
-          // 峰の透過感（サブサーフェス風）
-          float crestBoost = smoothstep(0.15, 0.85, vWaveHeight);
-          waterCol += vec3(0.03, 0.16, 0.22) * crestBoost * clamp(uClarity, 0.0, 1.0);
-
-          float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 4.2);
-          vec3 skyRefl = mix(vec3(0.42, 0.62, 0.82), vec3(0.75, 0.86, 0.96), fresnel);
-          waterCol = mix(waterCol, skyRefl, fresnel * 0.72);
-
-          vec3 sDir = normalize(uSunDir);
-          vec3 halfVec = normalize(sDir + viewDir);
-          float specSharp = pow(max(dot(n, halfVec), 0.0), 180.0);
-          float specBroad = pow(max(dot(n, halfVec), 0.0), 24.0);
-          waterCol += vec3(1.0, 0.94, 0.82) * (specSharp * 2.2 + specBroad * 0.18);
-
-          // 白波・泡のディテール
-          float nDetail = fbmWater(vWorldPos.xz * 1.45 - vec2(uTime * 0.6));
-          float streak = vnoise(vec2(vWorldPos.x * 0.55 + nDetail * 2.2, vWorldPos.z * 2.8 - uTime * 1.2));
-          float foamSignal = crestBoost * 0.65 + (nDetail - 0.45) * 0.9 + (streak - 0.5) * 0.5;
-          float foamMask = smoothstep(0.42, 0.82, foamSignal) * clamp(uFoam * 0.78, 0.0, 1.0);
-          waterCol = mix(waterCol, vec3(0.94, 0.97, 1.0), clamp(foamMask, 0.0, 0.95));
-
-          // 水平線方向の霧・大気ブレンド
-          float fogFactor = smoothstep(220.0, 1600.0, dist);
-          vec3 horizonFog = vec3(0.46, 0.62, 0.78);
-          waterCol = mix(waterCol, horizonFog, fogFactor * 0.85);
-
-          float alpha = clamp(0.84 + fresnel * 0.15 + foamMask * 0.15, 0.65, 0.99);
-          gl_FragColor = vec4(waterCol * (0.9 + 0.08 * uWake), alpha);
-        }
-      `
-    });
-
-    const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-    oceanMesh.receiveShadow = true;
-    scene.add(oceanMesh);
-
-    // GLBモデル管理
     const gltfLoader = new GLTFLoader();
     const placedModels = [];
     const modelListEl = document.getElementById('model-list');
@@ -421,7 +142,7 @@
       modelListEl.innerHTML = '';
       placedModels.forEach((entry, idx) => {
         const li = document.createElement('li');
-        li.textContent = `${entry.name} (${entry.x.toFixed(1)}, ${entry.z.toFixed(1)}) `;
+        li.textContent = `${entry.name} `;
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.textContent = '削除';
@@ -435,62 +156,47 @@
       });
     }
 
-    function addGlbObjectToWorld(gltfScene, fileName) {
+    function addGlbToScene(gltfScene, fileName) {
       const box = new THREE.Box3().setFromObject(gltfScene);
       const minY = Number.isFinite(box.min.y) ? box.min.y : 0;
-      const baseOffsetY = -minY;
+      const idx = placedModels.length;
+      const x = (idx % 3 - 1) * 8.0;
+      const z = Math.floor(idx / 3) * -8.0;
 
-      const index = placedModels.length;
-      const spreadX = (index % 3 - 1) * 8.0;
-      const spreadZ = Math.floor(index / 3) * -8.0;
+      const group = new THREE.Group();
+      group.add(gltfScene);
+      group.position.set(x, -minY, z);
+      scene.add(group);
 
-      gltfScene.traverse((child) => {
-        if (child.isMesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
-        }
-      });
-
-      const wrapper = new THREE.Group();
-      wrapper.add(gltfScene);
-      wrapper.position.set(spreadX, sampleWaveHeight(spreadX, spreadZ, 0) + baseOffsetY, spreadZ);
-      scene.add(wrapper);
-
-      placedModels.push({
-        name: fileName,
-        root: wrapper,
-        baseOffsetY,
-        x: spreadX,
-        z: spreadZ
-      });
+      placedModels.push({ name: fileName, root: group });
       refreshModelListUI();
     }
 
-    document.getElementById('glb-input').addEventListener('change', (event) => {
-      const files = Array.from(event.target.files || []);
+    document.getElementById('glb-input').addEventListener('change', (e) => {
+      const files = Array.from(e.target.files || []);
       files.forEach((file) => {
-        const objectUrl = URL.createObjectURL(file);
+        const url = URL.createObjectURL(file);
         gltfLoader.load(
-          objectUrl,
+          url,
           (gltf) => {
-            addGlbObjectToWorld(gltf.scene, file.name);
-            URL.revokeObjectURL(objectUrl);
+            addGlbToScene(gltf.scene, file.name);
+            URL.revokeObjectURL(url);
           },
           undefined,
           (err) => {
-            console.error('GLB読み込みエラー:', file.name, err);
-            URL.revokeObjectURL(objectUrl);
+            console.error(err);
+            URL.revokeObjectURL(url);
           }
         );
       });
-      event.target.value = '';
+      e.target.value = '';
     });
 
     document.getElementById('reset-cam-btn').addEventListener('click', () => {
-      camera.fov = INIT_CAM.fov;
+      camera.fov = 55.0;
       camera.updateProjectionMatrix();
-      camera.position.set(INIT_CAM.cx, INIT_CAM.cy, INIT_CAM.cz);
-      controls.target.set(INIT_CAM.tx, INIT_CAM.ty, INIT_CAM.tz);
+      camera.position.set(0.0, 11.0, 40.0);
+      controls.target.set(0.0, 2.5, 0.0);
       controls.update();
     });
 
@@ -508,23 +214,11 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    const clock = new THREE.Clock();
     function animate() {
       requestAnimationFrame(animate);
-      const elapsed = clock.getElapsedTime();
-
-      skyUniforms.uTime.value = elapsed;
-      oceanUniforms.uTime.value = elapsed;
-
-      for (const item of placedModels) {
-        item.root.position.y =
-          sampleWaveHeight(item.x, item.z, elapsed) + item.baseOffsetY;
-      }
-
       controls.update();
       renderer.render(scene, camera);
     }
-
     animate();
   </script>
 </body>
