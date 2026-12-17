@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GLB World Engine (Ocean World Integrated)</title>
+  <title>GLB World Engine</title>
   <style>
     html, body {
       margin: 0;
@@ -11,7 +11,7 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #061018;
+      background: #07131f;
       color: #eef6ff;
       font-family: sans-serif;
     }
@@ -20,14 +20,13 @@
       top: 12px;
       left: 12px;
       z-index: 10;
-      background: rgba(8, 18, 28, 0.72);
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(7, 16, 26, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.18);
       border-radius: 8px;
       padding: 10px 12px;
       font-size: 12px;
       line-height: 1.5;
-      max-width: 360px;
-      word-break: break-all;
+      max-width: 340px;
     }
     #hud label, #hud button {
       display: inline-block;
@@ -39,11 +38,11 @@
       padding-left: 16px;
       max-height: 140px;
       overflow-y: auto;
-      word-break: normal;
     }
-    .ref-url {
+    .base-url-note {
       font-size: 10px;
-      opacity: 0.8;
+      opacity: 0.75;
+      word-break: break-all;
       margin-top: 4px;
     }
   </style>
@@ -58,8 +57,8 @@
 </head>
 <body>
   <div id="hud">
-    <div><strong>GLB World Engine</strong>（Ocean World 統合空間）</div>
-    <div id="ref-url-display" class="ref-url"></div>
+    <div><strong>GLB World Engine</strong></div>
+    <div id="base-url-text" class="base-url-note"></div>
     <label>
       GLB追加:
       <input id="glb-input" type="file" accept=".glb" multiple />
@@ -76,21 +75,14 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-    // 1. 基準URLをそのまま保持・使用（文字列分解・パラメータ解析は行わない）
-    const OCEAN_WORLD_BASE_URL =
+    // 基準URLをそのまま保持（分解・解析なし）
+    const OCEAN_WORLD_URL =
       'https://c51094377-crypto.github.io/Ocean-World-map-engine/#q=Auto&time=16.20&az=215&mphase=0.88&stars=1.15&vol=0.70&atmo=1.00&cloud=0.44&cdens=1.25&cspeed=1.0&wind=1.15&wdir=35&wave=1.00&chop=1.40&foam=1.20&clarity=0.78&rays=1.25&wake=1.25&wkeep=1.00&cx=0.00&cy=11.00&cz=40.00&tx=0.00&ty=2.50&tz=0.00&dpr=1.50&tm=aces&exp=1.05&fov=55.0&pano=3';
 
-    const activeOceanUrl =
-      window.location.href.includes('Ocean-World-map-engine') && window.location.hash
-        ? window.location.href
-        : OCEAN_WORLD_BASE_URL;
+    document.getElementById('base-url-text').textContent = `基準URL: ${OCEAN_WORLD_URL}`;
 
-    document.getElementById('ref-url-display').textContent = `基準URL: ${activeOceanUrl}`;
-
-    // 基準URLの既定値（URL文字列をそのまま保持しつつエンジン内部へ適用）
     const INIT_CAM = { cx: 0.0, cy: 11.0, cz: 40.0, tx: 0.0, ty: 2.5, tz: 0.0, fov: 55.0 };
     const INIT_ENV = {
-      time: 16.20,
       az: 215,
       stars: 1.15,
       atmo: 1.00,
@@ -108,7 +100,6 @@
       exp: 1.05
     };
 
-    // 2. 共通3Dワールド空間・レンダラー・共通カメラの初期化
     const scene = new THREE.Scene();
 
     const renderer = new THREE.WebGLRenderer({
@@ -136,16 +127,13 @@
     controls.enableDamping = true;
     controls.update();
 
-    // 3. 光源・大気・星空・雲・海洋（Ocean World統合モジュール）
-    const ambientLight = new THREE.AmbientLight(0x88aacc, 0.65 * INIT_ENV.atmo);
+    const ambientLight = new THREE.AmbientLight(0x88aacc, 0.7 * INIT_ENV.atmo);
     scene.add(ambientLight);
 
-    const sunLight = new THREE.DirectionalLight(0xffe4be, 2.2 * INIT_ENV.atmo);
+    const sunLight = new THREE.DirectionalLight(0xffe6c2, 2.4 * INIT_ENV.atmo);
     const azRad = THREE.MathUtils.degToRad(INIT_ENV.az);
-    const elevRad = THREE.MathUtils.degToRad(
-      Math.max(5, Math.sin(((INIT_ENV.time - 6) / 12) * Math.PI) * 55)
-    );
-    const sunDist = 200;
+    const elevRad = THREE.MathUtils.degToRad(26);
+    const sunDist = 240;
     sunLight.position.set(
       Math.cos(elevRad) * Math.sin(azRad) * sunDist,
       Math.sin(elevRad) * sunDist,
@@ -166,16 +154,16 @@
         const phi = Math.acos(2.0 * v - 1.0);
         const r = 1600;
         positions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-        positions[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 40;
+        positions[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 60;
         positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       const mat = new THREE.PointsMaterial({
         color: 0xffffff,
-        size: 2.2,
+        size: 2.0,
         transparent: true,
-        opacity: Math.min(1, 0.85 * starFactor),
+        opacity: Math.min(1, 0.8 * starFactor),
         depthWrite: false
       });
       return new THREE.Points(geo, mat);
@@ -193,7 +181,7 @@
     };
 
     const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(1800, 48, 32),
+      new THREE.SphereGeometry(1800, 64, 40),
       new THREE.ShaderMaterial({
         side: THREE.BackSide,
         depthWrite: false,
@@ -231,9 +219,9 @@
           float fbm(vec2 p) {
             float v = 0.0;
             float a = 0.5;
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < 5; i++) {
               v += a * noise(p);
-              p *= 2.03;
+              p *= 2.04;
               a *= 0.5;
             }
             return v;
@@ -242,19 +230,21 @@
           void main() {
             vec3 dir = normalize(vWorldPos);
             float h = clamp(dir.y, 0.0, 1.0);
-            vec3 horizonCol = vec3(0.45, 0.58, 0.72) * uAtmo;
-            vec3 zenithCol = vec3(0.07, 0.20, 0.45) * uAtmo;
-            vec3 col = mix(horizonCol, zenithCol, pow(h, 0.55));
+            vec3 horizonCol = vec3(0.46, 0.62, 0.78) * uAtmo;
+            vec3 zenithCol = vec3(0.08, 0.24, 0.52) * uAtmo;
+            vec3 col = mix(horizonCol, zenithCol, pow(h, 0.5));
 
-            float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
-            col += vec3(1.0, 0.82, 0.55) * pow(sunAmt, 64.0) * 1.5 * uAtmo;
+            vec3 sDir = normalize(uSunDir);
+            float sunAmt = max(dot(dir, sDir), 0.0);
+            col += vec3(1.0, 0.85, 0.60) * pow(sunAmt, 96.0) * 1.8 * uAtmo;
+            col += vec3(1.0, 0.78, 0.48) * pow(sunAmt, 10.0) * 0.25 * uAtmo;
 
-            if (dir.y > 0.02 && uCloud > 0.001) {
-              vec2 uv = dir.xz / (dir.y + 0.18) * 1.4 + vec2(uTime * 0.015 * uCloudSpeed);
+            if (dir.y > 0.01 && uCloud > 0.001) {
+              vec2 uv = dir.xz / (dir.y + 0.16) * 1.5 + vec2(uTime * 0.012 * uCloudSpeed, uTime * 0.006 * uCloudSpeed);
               float c = fbm(uv);
-              float cloudMask = smoothstep(1.0 - clamp(uCloud * uCloudDens, 0.05, 0.92), 0.95, c);
-              vec3 cloudCol = mix(vec3(0.55, 0.62, 0.70), vec3(1.0, 0.94, 0.86), pow(sunAmt, 8.0));
-              col = mix(col, cloudCol, cloudMask * clamp(uCloud, 0.0, 1.0));
+              float cloudMask = smoothstep(1.0 - clamp(uCloud * uCloudDens * 0.72, 0.08, 0.88), 0.92, c);
+              vec3 cloudCol = mix(vec3(0.58, 0.67, 0.78), vec3(1.0, 0.96, 0.90), pow(sunAmt, 6.0));
+              col = mix(col, cloudCol, cloudMask * clamp(uCloud * 1.1, 0.0, 1.0));
             }
             gl_FragColor = vec4(col, 1.0);
           }
@@ -263,7 +253,7 @@
     );
     scene.add(skyDome);
 
-    // 海洋サーフェス
+    // 海洋サーフェス（多層うねり・チョップ・白波・法線ディテール）
     const wdirRad = THREE.MathUtils.degToRad(INIT_ENV.wdir);
     const windDirVec = new THREE.Vector2(Math.sin(wdirRad), Math.cos(wdirRad)).normalize();
 
@@ -281,14 +271,17 @@
 
     function sampleWaveHeight(x, z, timeSec) {
       const p = new THREE.Vector2(x, z);
-      const phase1 = p.dot(windDirVec) * 0.35 + timeSec * (1.2 + INIT_ENV.wind * 0.6);
-      const phase2 = x * 0.65 - z * 0.48 + timeSec * 1.8;
-      const h1 = Math.sin(phase1) * 0.45 * INIT_ENV.wave;
-      const h2 = Math.sin(phase2) * 0.18 * INIT_ENV.chop;
-      return h1 + h2;
+      const t = timeSec * (1.0 + INIT_ENV.wind * 0.45);
+      const d1 = p.dot(windDirVec) * 0.14 + t * 1.15;
+      const d2 = (x * 0.21 - z * 0.17) + t * 1.45;
+      const d3 = (x * 0.43 + z * 0.37) - t * 1.9;
+      const swell = Math.sin(d1) * 0.65 * INIT_ENV.wave;
+      const chop1 = Math.sin(d2) * 0.24 * INIT_ENV.chop;
+      const chop2 = Math.cos(d3) * 0.12 * INIT_ENV.chop;
+      return swell + chop1 + chop2;
     }
 
-    const oceanGeo = new THREE.PlaneGeometry(2400, 2400, 220, 220);
+    const oceanGeo = new THREE.PlaneGeometry(2400, 2400, 320, 320);
     oceanGeo.rotateX(-Math.PI / 2);
 
     const oceanMat = new THREE.ShaderMaterial({
@@ -301,17 +294,25 @@
         uniform float uWave;
         uniform float uChop;
         varying vec3 vWorldPos;
-        varying float vCrest;
+        varying float vWaveHeight;
 
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
-          float p1 = dot(wp.xz, uWindDir) * 0.35 + uTime * (1.2 + uWind * 0.6);
-          float p2 = wp.x * 0.65 - wp.z * 0.48 + uTime * 1.8;
-          float h1 = sin(p1) * 0.45 * uWave;
-          float h2 = sin(p2) * 0.18 * uChop;
-          wp.y += (h1 + h2);
-          wp.x += cos(p1) * 0.12 * uChop * uWave;
-          vCrest = clamp((h1 + h2) * 1.2 + 0.35, 0.0, 1.0);
+          float t = uTime * (1.0 + uWind * 0.45);
+          float d1 = dot(wp.xz, uWindDir) * 0.14 + t * 1.15;
+          float d2 = (wp.x * 0.21 - wp.z * 0.17) + t * 1.45;
+          float d3 = (wp.x * 0.43 + wp.z * 0.37) - t * 1.9;
+
+          float h1 = sin(d1) * 0.65 * uWave;
+          float h2 = sin(d2) * 0.24 * uChop;
+          float h3 = cos(d3) * 0.12 * uChop;
+          float totalH = h1 + h2 + h3;
+
+          wp.y += totalH;
+          wp.x += cos(d1) * 0.16 * uChop * uWave;
+          wp.z += sin(d2) * 0.12 * uChop;
+
+          vWaveHeight = totalH;
           vWorldPos = wp.xyz;
           gl_Position = projectionMatrix * viewMatrix * wp;
         }
@@ -319,38 +320,90 @@
       fragmentShader: /* glsl */ `
         uniform float uTime;
         uniform vec3 uSunDir;
+        uniform float uWind;
+        uniform float uChop;
         uniform float uFoam;
         uniform float uClarity;
         uniform float uWake;
         varying vec3 vWorldPos;
-        varying float vCrest;
+        varying float vWaveHeight;
+
+        float hash21(vec2 p) {
+          p = fract(p * vec2(234.34, 435.345));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+
+        float vnoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        float fbmWater(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+          for (int i = 0; i < 5; i++) {
+            v += a * vnoise(p);
+            p = rot * p * 2.05;
+            a *= 0.5;
+          }
+          return v;
+        }
+
+        vec3 computeWaveNormal(vec2 xz, float timeSec) {
+          float eps = 0.25;
+          vec2 p = xz * 0.35 + vec2(timeSec * 0.45 * uWind, -timeSec * 0.35);
+          float hC = fbmWater(p);
+          float hX = fbmWater(p + vec2(eps, 0.0));
+          float hZ = fbmWater(p + vec2(0.0, eps));
+          float slope = 0.32 * uChop;
+          return normalize(vec3((hC - hX) * slope, 1.0, (hC - hZ) * slope));
+        }
 
         void main() {
           vec3 viewDir = normalize(cameraPosition - vWorldPos);
-          vec3 n = normalize(vec3(
-            cos(vWorldPos.x * 1.3 + uTime * 2.1) * 0.14,
-            1.0,
-            sin(vWorldPos.z * 1.3 - uTime * 1.9) * 0.14
-          ));
+          float dist = length(cameraPosition - vWorldPos);
+          vec3 n = computeWaveNormal(vWorldPos.xz, uTime);
 
-          vec3 deepCol = vec3(0.015, 0.07, 0.14);
-          vec3 shallowCol = vec3(0.04, 0.24, 0.34);
+          vec3 deepCol = vec3(0.012, 0.08, 0.16);
+          vec3 shallowCol = vec3(0.03, 0.28, 0.38);
           vec3 waterCol = mix(deepCol, shallowCol, clamp(uClarity, 0.0, 1.0));
 
-          float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 4.0);
-          vec3 skyRefl = vec3(0.45, 0.65, 0.85);
-          waterCol = mix(waterCol, skyRefl, fresnel * 0.75);
+          // 峰の透過感（サブサーフェス風）
+          float crestBoost = smoothstep(0.15, 0.85, vWaveHeight);
+          waterCol += vec3(0.03, 0.16, 0.22) * crestBoost * clamp(uClarity, 0.0, 1.0);
 
-          vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
-          float spec = pow(max(dot(n, halfVec), 0.0), 128.0);
-          waterCol += vec3(1.0, 0.92, 0.78) * spec * 1.8;
+          float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 4.2);
+          vec3 skyRefl = mix(vec3(0.42, 0.62, 0.82), vec3(0.75, 0.86, 0.96), fresnel);
+          waterCol = mix(waterCol, skyRefl, fresnel * 0.72);
 
-          float foamNoise = fract(sin(dot(floor(vWorldPos.xz * 2.4 + uTime), vec2(12.9898, 78.233))) * 43758.5453);
-          float foamMask = smoothstep(0.68, 0.96, vCrest * 0.8 + foamNoise * 0.35) * clamp(uFoam * 0.55, 0.0, 1.0);
-          waterCol = mix(waterCol, vec3(0.92, 0.96, 1.0), foamMask);
+          vec3 sDir = normalize(uSunDir);
+          vec3 halfVec = normalize(sDir + viewDir);
+          float specSharp = pow(max(dot(n, halfVec), 0.0), 180.0);
+          float specBroad = pow(max(dot(n, halfVec), 0.0), 24.0);
+          waterCol += vec3(1.0, 0.94, 0.82) * (specSharp * 2.2 + specBroad * 0.18);
 
-          float alpha = clamp(0.78 + fresnel * 0.2 + foamMask * 0.2, 0.55, 0.98);
-          gl_FragColor = vec4(waterCol * (0.85 + 0.15 * uWake), alpha);
+          // 白波・泡のディテール
+          float nDetail = fbmWater(vWorldPos.xz * 1.45 - vec2(uTime * 0.6));
+          float streak = vnoise(vec2(vWorldPos.x * 0.55 + nDetail * 2.2, vWorldPos.z * 2.8 - uTime * 1.2));
+          float foamSignal = crestBoost * 0.65 + (nDetail - 0.45) * 0.9 + (streak - 0.5) * 0.5;
+          float foamMask = smoothstep(0.42, 0.82, foamSignal) * clamp(uFoam * 0.78, 0.0, 1.0);
+          waterCol = mix(waterCol, vec3(0.94, 0.97, 1.0), clamp(foamMask, 0.0, 0.95));
+
+          // 水平線方向の霧・大気ブレンド
+          float fogFactor = smoothstep(220.0, 1600.0, dist);
+          vec3 horizonFog = vec3(0.46, 0.62, 0.78);
+          waterCol = mix(waterCol, horizonFog, fogFactor * 0.85);
+
+          float alpha = clamp(0.84 + fresnel * 0.15 + foamMask * 0.15, 0.65, 0.99);
+          gl_FragColor = vec4(waterCol * (0.9 + 0.08 * uWake), alpha);
         }
       `
     });
@@ -359,7 +412,7 @@
     oceanMesh.receiveShadow = true;
     scene.add(oceanMesh);
 
-    // 4. GLBモデル管理（複数配置・アップロード・海面基準配置）
+    // GLBモデル管理
     const gltfLoader = new GLTFLoader();
     const placedModels = [];
     const modelListEl = document.getElementById('model-list');
@@ -455,7 +508,6 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // 5. メインレンダリングループ
     const clock = new THREE.Clock();
     function animate() {
       requestAnimationFrame(animate);
