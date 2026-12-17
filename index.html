@@ -111,6 +111,7 @@
 
     const EYE_OFFSET_Y = 1.81; // レイキャスト基準: Y - 1.81 が足元
     const PLAYER_RADIUS = 0.35;
+    const STEP_HEIGHT = 0.45; // 登れる段差・階段1段の高さ上限
     const MOVE_SPEED = 4.5;
     const GRAVITY = 20.0;
     const JUMP_SPEED = 7.5;
@@ -128,7 +129,6 @@
     yawObject.add(pitchObject);
     scene.add(yawObject);
 
-    // 既定のカメラ（GLB内に "camera" があればそれを使う）
     const fallbackCamera = new THREE.PerspectiveCamera(
       75,
       window.innerWidth / window.innerHeight,
@@ -199,22 +199,24 @@
       return exact || partial;
     }
 
-    function updateAspect() {
-      const aspect = window.innerWidth / window.innerHeight;
-      if (activeCamera && activeCamera.isPerspectiveCamera) {
-        activeCamera.aspect = aspect;
-        activeCamera.updateProjectionMatrix();
+    // カメラのアスペクト比を画面サイズに合わせて維持
+    function syncCameraAspect() {
+      if (!activeCamera) return;
+      const width = container.clientWidth || window.innerWidth;
+      const height = container.clientHeight || window.innerHeight;
+      if (height > 0 && activeCamera.isPerspectiveCamera) {
+        const aspect = width / height;
+        if (Math.abs(activeCamera.aspect - aspect) > 1e-4) {
+          activeCamera.aspect = aspect;
+          activeCamera.updateProjectionMatrix();
+        }
       }
     }
 
-    // GLB内の "camera" を自動選択し、FPSリグ（yaw/pitch）にアタッチしてFPS歩行を有効化
     function attachCameraToFPSRig(targetCam) {
-      // 以前のカメラを親から外す
       if (activeCamera && activeCamera.parent) {
         activeCamera.parent.remove(activeCamera);
       }
-
-      // pitchObject のローカル回転をリセット
       pitchObject.children.slice().forEach((child) => pitchObject.remove(child));
 
       if (targetCam) {
@@ -229,27 +231,27 @@
         activeCamera = fallbackCamera;
       }
 
-      updateAspect();
+      syncCameraAspect();
     }
 
-    // Y - 1.81 を足元基準とした下向きレイキャストで床高さを取得
+    // Y - 1.81 を足元基準とした下向きレイキャストで床・階段高さを取得
     function sampleGroundHeight(x, eyeY, z) {
       if (collidableMeshes.length === 0) return null;
 
       const currentFeetY = eyeY - EYE_OFFSET_Y;
-      const rayOriginY = Math.max(eyeY + 0.5, currentFeetY + 1.0);
+      const rayOriginY = Math.max(eyeY + 0.5, currentFeetY + STEP_HEIGHT + 0.5);
       raycaster.set(new THREE.Vector3(x, rayOriginY, z), downDir);
       raycaster.near = 0;
-      raycaster.far = 250;
+      raycaster.far = 300;
 
       const hits = raycaster.intersectObjects(collidableMeshes, false);
       if (hits.length === 0) return null;
 
+      // 登れる段差（STEP_HEIGHT以内）または現在足元より下の面のうち最も高い面を採用
       let bestGroundY = null;
       for (const hit of hits) {
         const y = hit.point.y;
-        // 現在の足元より少し高い段差（0.6m以内）または足元以下の床面を検出
-        if (y <= currentFeetY + 0.6) {
+        if (y <= currentFeetY + STEP_HEIGHT) {
           if (bestGroundY === null || y > bestGroundY) {
             bestGroundY = y;
           }
@@ -263,12 +265,13 @@
       return bestGroundY;
     }
 
-    // 全メッシュに対する水平方向の当たり判定
+    // 階段（STEP_HEIGHT以内）は通過・昇降できるようにし、壁や高い障害物のみ押し戻す
     function resolveHorizontalCollisions(pos, eyeY) {
       if (collidableMeshes.length === 0) return;
 
       const feetY = eyeY - EYE_OFFSET_Y;
-      const checkHeights = [eyeY - 0.25, feetY + 0.45];
+      // 階段1段分の高さ（feetY + STEP_HEIGHT）より高い位置の壁・障害物のみ水平判定
+      const checkHeights = [feetY + STEP_HEIGHT + 0.15, eyeY - 0.25];
       const directions = [
         new THREE.Vector3(1, 0, 0),
         new THREE.Vector3(-1, 0, 0),
@@ -331,7 +334,6 @@
       }
 
       collidableMeshes = [];
-
       currentObjectUrl = URL.createObjectURL(file);
 
       loader.load(
@@ -387,7 +389,6 @@
       );
     });
 
-    // キーボード操作
     window.addEventListener('keydown', (e) => {
       keys.add(e.code);
       if (e.code === 'KeyR') {
@@ -403,7 +404,7 @@
       keys.delete(e.code);
     });
 
-    // 画面ドラッグ／タッチ操作で「首を回す」ように視点回転
+    // 画面ドラッグ／タッチ操作で首を回すように視点回転
     let isPointerDragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -441,7 +442,6 @@
       isPointerDragging = false;
     });
 
-    // FPS歩行・重力・当たり判定の更新
     function updateFPS(dt) {
       let forwardInput = 0;
       let rightInput = 0;
@@ -471,14 +471,11 @@
       yawObject.position.x += moveDir.x * MOVE_SPEED * dt;
       yawObject.position.z += moveDir.z * MOVE_SPEED * dt;
 
-      // 全メッシュに対する水平当たり判定
       resolveHorizontalCollisions(yawObject.position, yawObject.position.y);
 
-      // 重力適用
       velocityY -= GRAVITY * dt;
       yawObject.position.y += velocityY * dt;
 
-      // レイキャスト基準（Y - 1.81 が足元）による接地判定
       const groundY = sampleGroundHeight(
         yawObject.position.x,
         yawObject.position.y,
@@ -501,7 +498,7 @@
 
     window.addEventListener('resize', () => {
       renderer.setSize(window.innerWidth, window.innerHeight);
-      updateAspect();
+      syncCameraAspect();
     });
 
     let lastTime = performance.now();
@@ -511,6 +508,7 @@
       lastTime = now;
 
       updateFPS(dt);
+      syncCameraAspect();
       renderer.render(scene, activeCamera);
     }
     requestAnimationFrame(animate);
