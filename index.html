@@ -2,8 +2,8 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>GLB FPS & Track Viewer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GLB Viewer - Track Animation</title>
   <style>
     * {
       box-sizing: border-box;
@@ -17,7 +17,6 @@
       overflow: hidden;
       width: 100vw;
       height: 100vh;
-      touch-action: none;
     }
     #toolbar {
       position: fixed;
@@ -25,7 +24,6 @@
       left: 16px;
       z-index: 10;
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       gap: 12px;
       background: rgba(30, 33, 40, 0.88);
@@ -33,7 +31,6 @@
       padding: 10px 14px;
       border-radius: 10px;
       border: 1px solid rgba(255, 255, 255, 0.12);
-      max-width: calc(100vw - 32px);
     }
     .file-label {
       display: inline-block;
@@ -55,32 +52,52 @@
     #status {
       font-size: 13px;
       color: #cbd5e1;
+      max-width: 340px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 520px;
     }
-    #help {
+    #controls-panel {
       position: fixed;
-      bottom: 16px;
-      left: 16px;
+      top: 16px;
+      right: 16px;
       z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: rgba(30, 33, 40, 0.88);
+      backdrop-filter: blur(8px);
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 13px;
+      min-width: 210px;
+    }
+    .control-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .control-row input[type="range"] {
+      width: 110px;
+      cursor: pointer;
+    }
+    button.btn {
+      padding: 5px 10px;
+      background: #334155;
+      color: #f8fafc;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 6px;
+      cursor: pointer;
       font-size: 12px;
-      line-height: 1.5;
-      color: #cbd5e1;
-      background: rgba(20, 23, 28, 0.78);
-      padding: 8px 12px;
-      border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      pointer-events: none;
+    }
+    button.btn:hover {
+      background: #475569;
     }
     #canvas-container {
       width: 100%;
       height: 100%;
-      cursor: grab;
-    }
-    #canvas-container:active {
-      cursor: grabbing;
     }
   </style>
 
@@ -100,42 +117,65 @@
     <span id="status">ファイルが選択されていません</span>
   </div>
 
-  <div id="help">
-    <strong>WASD</strong>: 移動 / <strong>画面ドラッグ</strong>: 首を回す / <strong>Space</strong>: ジャンプ / <strong>R</strong>: 初期位置へ戻る
+  <div id="controls-panel">
+    <div class="control-row">
+      <label for="speed-range">速度</label>
+      <input type="range" id="speed-range" min="0" max="3" step="0.05" value="0.45" />
+      <span id="speed-val">0.45</span>
+    </div>
+    <div class="control-row">
+      <span>向き</span>
+      <button class="btn" id="dir-btn" type="button">正転 (→)</button>
+      <button class="btn" id="pause-btn" type="button">一時停止</button>
+    </div>
   </div>
 
   <div id="canvas-container"></div>
 
   <script type="module">
     import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-
-    const EYE_OFFSET_Y = 1.81; // レイキャスト基準: Y - 1.81 が足元
-    const PLAYER_RADIUS = 0.34;
-    const STEP_HEIGHT = 0.75;
-    const MOVE_SPEED = 4.5;
-    const GRAVITY = 22.0;
-    const JUMP_SPEED = 7.5;
-
-    // L_CombinedMat / R_CombinedMat（L1〜L47 / R1〜R47）の移動・回転スピード（ゆっくり滑らか）
-    const TRACK_MOVE_SPEED = 2.0;
-    const TRACK_ROT_SPEED = 2.0;
-    const TRACK_ARRIVE_DIST = 0.02;
 
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('file-input');
     const statusEl = document.getElementById('status');
+    const speedRange = document.getElementById('speed-range');
+    const speedVal = document.getElementById('speed-val');
+    const dirBtn = document.getElementById('dir-btn');
+    const pauseBtn = document.getElementById('pause-btn');
 
+    // 履帯アニメーション設定
+    let trackSpeed = parseFloat(speedRange.value); // 1秒あたりに進むコマ数
+    let trackDirection = 1; // 1: 正転 (1->2->...->47->1), -1: 逆転
+    let isPaused = false;
+
+    speedRange.addEventListener('input', () => {
+      trackSpeed = parseFloat(speedRange.value);
+      speedVal.textContent = trackSpeed.toFixed(2);
+    });
+
+    dirBtn.addEventListener('click', () => {
+      trackDirection *= -1;
+      dirBtn.textContent = trackDirection === 1 ? '正転 (→)' : '逆転 (←)';
+    });
+
+    pauseBtn.addEventListener('click', () => {
+      isPaused = !isPaused;
+      pauseBtn.textContent = isPaused ? '再開' : '一時停止';
+    });
+
+    // シーン・カメラ・レンダラー
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1e222a);
 
-    const viewCamera = new THREE.PerspectiveCamera(
-      60,
+    const camera = new THREE.PerspectiveCamera(
+      45,
       window.innerWidth / window.innerHeight,
-      0.05,
+      0.01,
       1000
     );
-    viewCamera.rotation.order = 'YXZ';
+    camera.position.set(2, 2, 3);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -145,331 +185,147 @@
     renderer.toneMappingExposure = 1.0;
     container.appendChild(renderer.domElement);
 
-    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.5);
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.4);
     hemiLight.position.set(0, 20, 0);
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight(0xffffff, 2.2);
-    dirLight.position.set(8, 15, 10);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 2.0);
+    dirLight.position.set(5, 10, 7.5);
     scene.add(dirLight);
 
-    const grid = new THREE.GridHelper(20, 20, 0x475569, 0x2c323d);
+    const grid = new THREE.GridHelper(10, 10, 0x475569, 0x2c323d);
     scene.add(grid);
 
     let currentModel = null;
     let currentObjectUrl = null;
-    let collidableMeshes = [];
-    let trackLinks = [];
-
-    const playerEyePos = new THREE.Vector3(0, EYE_OFFSET_Y + 1, 4);
-    let yaw = 0;
-    let pitch = 0;
-
-    let initialSpawnPos = new THREE.Vector3(0, EYE_OFFSET_Y + 1, 4);
-    let initialYaw = 0;
-    let initialPitch = 0;
-
-    let velocityY = 0;
-    let isGrounded = false;
-    const keys = new Set();
-
     const loader = new GLTFLoader();
-    const raycaster = new THREE.Raycaster();
-    const downDir = new THREE.Vector3(0, -1, 0);
 
-    function collectMeshes(root) {
-      root.updateMatrixWorld(true);
-      const meshes = [];
-      root.traverse((obj) => {
-        if (obj.isMesh && obj.geometry) {
-          meshes.push(obj);
+    // 各履帯ループのデータ構造:
+    // { nodes: THREE.Object3D[], waypoints: { pos: Vector3, quat: Quaternion }[], progress: number }
+    let trackLoops = [];
+
+    function fitCameraToObject(object) {
+      const box = new THREE.Box3().setFromObject(object);
+      if (box.isEmpty()) return;
+
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+
+      object.position.sub(center);
+      object.updateMatrixWorld(true);
+
+      const maxDim = Math.max(size.x, size.y, size.z);
+      const fov = camera.fov * (Math.PI / 180);
+      let cameraZ = Math.abs(maxDim / 2 / Math.tan(fov / 2)) * 1.6;
+      cameraZ = Math.max(cameraZ, 0.5);
+
+      camera.position.set(cameraZ * 0.7, cameraZ * 0.5, cameraZ);
+      camera.near = Math.max(maxDim / 100, 0.001);
+      camera.far = Math.max(maxDim * 100, 100);
+      camera.updateProjectionMatrix();
+
+      controls.target.set(0, 0, 0);
+      controls.update();
+    }
+
+    /**
+     * 指定プレフィックス（"R" または "L"）の 1〜47 を収集し、
+     * ワールド座標・回転をウェイポイントとして記録する
+     */
+    function buildTrackLoop(root, prefix, count = 47) {
+      const nodes = [];
+      for (let i = 1; i <= count; i++) {
+        const targetName = `${prefix}${i}`;
+        const obj = root.getObjectByName(targetName);
+        if (obj) {
+          nodes.push(obj);
         }
+      }
+
+      if (nodes.length < 2) return null;
+
+      root.updateMatrixWorld(true);
+
+      // 各ノードの初期ワールド座標・ワールド回転をウェイポイントとして保存
+      const waypoints = nodes.map((obj) => {
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        obj.getWorldPosition(pos);
+        obj.getWorldQuaternion(quat);
+        return { pos, quat };
       });
-      return meshes;
-    }
 
-    function hasMaterialName(mesh, targetMatName) {
-      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      return mats.some((m) => m && m.name === targetMatName);
-    }
-
-    function parseTrackMeshName(name) {
-      if (!name) return null;
-      const m = name.match(/^([LR])([1-9]|[1-3][0-9]|4[0-7])$/);
-      if (!m) return null;
-      return { side: m[1], num: parseInt(m[2], 10) };
-    }
-
-    function buildTrackLoop(items) {
-      if (items.length < 2) return [];
-      const sorted = items.slice().sort((a, b) => a.num - b.num);
-      const waypoints = sorted.map((it) => ({
-        pos: it.pos.clone(),
-        quat: it.quat.clone()
-      }));
-
-      return sorted.map((it, idx) => ({
-        mesh: it.mesh,
+      return {
+        prefix,
+        nodes,
         waypoints,
-        targetIdx: (idx + 1) % waypoints.length
-      }));
+        progress: 0 // 0〜waypoints.length の連続値（各ノードの基準オフセットを加算して使う）
+      };
     }
 
-    // マテリアル名 L_CombinedMat / R_CombinedMat とメッシュ名 L1〜L47 / R1〜R47 から履帯コマを収集
-    function setupTrackLinks(root) {
-      root.updateMatrixWorld(true);
-      const listL = [];
-      const listR = [];
+    /**
+     * 毎フレーム、各履帯コマをウェイポイント間で滑らかに補間移動・回転させる
+     */
+    function updateTracks(delta) {
+      if (trackLoops.length === 0) return;
 
-      root.traverse((obj) => {
-        if (!obj.isMesh) return;
-        const parsed = parseTrackMeshName(obj.name);
-        if (!parsed) return;
-
-        const isLeftMat = hasMaterialName(obj, 'L_CombinedMat');
-        const isRightMat = hasMaterialName(obj, 'R_CombinedMat');
-
-        if (parsed.side === 'L' && (isLeftMat || !isRightMat)) {
-          const pos = new THREE.Vector3();
-          const quat = new THREE.Quaternion();
-          obj.getWorldPosition(pos);
-          obj.getWorldQuaternion(quat);
-          listL.push({ mesh: obj, num: parsed.num, pos, quat });
-        } else if (parsed.side === 'R' && (isRightMat || !isLeftMat)) {
-          const pos = new THREE.Vector3();
-          const quat = new THREE.Quaternion();
-          obj.getWorldPosition(pos);
-          obj.getWorldQuaternion(quat);
-          listR.push({ mesh: obj, num: parsed.num, pos, quat });
-        }
-      });
-
-      const links = [
-        ...buildTrackLoop(listL),
-        ...buildTrackLoop(listR)
-      ];
-
-      return { links, countL: listL.length, countR: listR.length };
-    }
-
-    function updateTrackLinks(dt) {
-      if (trackLinks.length === 0) return;
-
-      const curPos = new THREE.Vector3();
-      const curQuat = new THREE.Quaternion();
-      const parentInvQuat = new THREE.Quaternion();
-      const localPos = new THREE.Vector3();
-      const localQuat = new THREE.Quaternion();
-
-      const moveAlpha = 1 - Math.exp(-TRACK_MOVE_SPEED * dt);
-      const rotAlpha = 1 - Math.exp(-TRACK_ROT_SPEED * dt);
-
-      for (const link of trackLinks) {
-        const { mesh, waypoints } = link;
-        const goal = waypoints[link.targetIdx];
-
-        mesh.getWorldPosition(curPos);
-        mesh.getWorldQuaternion(curQuat);
-
-        curPos.lerp(goal.pos, moveAlpha);
-        curQuat.slerp(goal.quat, rotAlpha);
-
-        if (mesh.parent) {
-          mesh.parent.updateWorldMatrix(true, false);
-          localPos.copy(curPos);
-          mesh.parent.worldToLocal(localPos);
-          mesh.position.copy(localPos);
-
-          mesh.parent.getWorldQuaternion(parentInvQuat).invert();
-          localQuat.copy(parentInvQuat).multiply(curQuat);
-          mesh.quaternion.copy(localQuat);
-        } else {
-          mesh.position.copy(curPos);
-          mesh.quaternion.copy(curQuat);
-        }
-
-        if (
-          curPos.distanceTo(goal.pos) <= TRACK_ARRIVE_DIST &&
-          curQuat.angleTo(goal.quat) <= 0.03
-        ) {
-          link.targetIdx = (link.targetIdx + 1) % waypoints.length;
-        }
-      }
-
-      if (currentModel) {
-        currentModel.updateMatrixWorld(true);
-      }
-    }
-
-    function findCameraNamedCamera(root) {
-      let exact = null;
-      let partial = null;
-      root.traverse((obj) => {
-        if (obj.isCamera) {
-          const name = (obj.name || '').trim().toLowerCase();
-          if (name === 'camera' && !exact) {
-            exact = obj;
-          } else if (name.includes('camera') && !partial) {
-            partial = obj;
-          }
-        }
-      });
-      return exact || partial;
-    }
-
-    function syncViewCameraAspect() {
-      const width = container.clientWidth || window.innerWidth;
-      const height = container.clientHeight || window.innerHeight;
-      if (height > 0) {
-        const aspect = width / height;
-        if (Math.abs(viewCamera.aspect - aspect) > 1e-5) {
-          viewCamera.aspect = aspect;
-          viewCamera.updateProjectionMatrix();
-        }
-      }
-    }
-
-    function applyCameraSettingsFromGLB(foundCam) {
-      viewCamera.scale.set(1, 1, 1);
-      if (foundCam && foundCam.isPerspectiveCamera) {
-        viewCamera.fov = foundCam.fov || 60;
-        viewCamera.near = foundCam.near && foundCam.near > 0 ? Math.min(foundCam.near, 0.1) : 0.05;
-        viewCamera.far = foundCam.far && foundCam.far > viewCamera.near ? Math.max(foundCam.far, 1000) : 1000;
-      } else {
-        viewCamera.fov = 60;
-        viewCamera.near = 0.05;
-        viewCamera.far = 1000;
-      }
-      syncViewCameraAspect();
-      viewCamera.updateProjectionMatrix();
-    }
-
-    function sampleGroundAt(x, eyeY, z, minAllowedY = -Infinity) {
-      if (collidableMeshes.length === 0) return null;
-
-      const currentFeetY = eyeY - EYE_OFFSET_Y;
-      const rayOriginY = Math.max(eyeY + 1.0, currentFeetY + STEP_HEIGHT + 1.0);
-      raycaster.set(new THREE.Vector3(x, rayOriginY, z), downDir);
-      raycaster.near = 0;
-      raycaster.far = 400;
-
-      const hits = raycaster.intersectObjects(collidableMeshes, false);
-      if (hits.length === 0) return null;
-
-      let bestGroundY = null;
-      for (const hit of hits) {
-        const y = hit.point.y;
-        if (y <= currentFeetY + STEP_HEIGHT) {
-          if (bestGroundY === null || y > bestGroundY) {
-            bestGroundY = y;
+      if (!isPaused) {
+        for (const loop of trackLoops) {
+          const n = loop.waypoints.length;
+          loop.progress = (loop.progress + delta * trackSpeed * trackDirection) % n;
+          if (loop.progress < 0) {
+            loop.progress += n;
           }
         }
       }
 
-      if (bestGroundY === null) {
-        for (const hit of hits) {
-          if (hit.point.y >= minAllowedY - 0.15) {
-            bestGroundY = hit.point.y;
-            break;
-          }
-        }
-        if (bestGroundY === null) {
-          bestGroundY = hits[0].point.y;
-        }
-      }
+      const tempWorldPos = new THREE.Vector3();
+      const tempWorldQuat = new THREE.Quaternion();
+      const parentWorldQuat = new THREE.Quaternion();
+      const invParentWorldQuat = new THREE.Quaternion();
 
-      return bestGroundY;
-    }
+      for (const loop of trackLoops) {
+        const n = loop.waypoints.length;
 
-    function resolveHorizontalWithSlide(prevX, prevZ, nextX, nextZ, eyeY) {
-      if (collidableMeshes.length === 0) {
-        return { x: nextX, z: nextZ };
-      }
+        for (let i = 0; i < n; i++) {
+          const obj = loop.nodes[i];
+          const parent = obj.parent;
 
-      const feetY = eyeY - EYE_OFFSET_Y;
-      let outX = nextX;
-      let outZ = nextZ;
+          // コマ i の現在のループ上位置（0〜n に正規化）
+          let rawIndex = (i + loop.progress) % n;
+          if (rawIndex < 0) rawIndex += n;
 
-      const dx = outX - prevX;
-      const dz = outZ - prevZ;
-      const moveDist = Math.hypot(dx, dz);
+          const idxA = Math.floor(rawIndex) % n;
+          const idxB = (idxA + 1) % n;
+          const t = rawIndex - Math.floor(rawIndex);
 
-      const checkHeights = [
-        feetY + STEP_HEIGHT + 0.15,
-        feetY + 0.85,
-        feetY + 1.15,
-        feetY + 1.45,
-        eyeY - 0.25
-      ];
+          const wpA = loop.waypoints[idxA];
+          const wpB = loop.waypoints[idxB];
 
-      const baseAngle = moveDist > 1e-5 ? Math.atan2(dx, dz) : 0;
-      const angles = [];
-      for (let i = 0; i < 16; i++) {
-        angles.push(baseAngle + (i / 16) * Math.PI * 2);
-      }
+          // ワールド空間で位置と回転を滑らかに補間
+          tempWorldPos.lerpVectors(wpA.pos, wpB.pos, t);
+          tempWorldQuat.slerpQuaternions(wpA.quat, wpB.quat, t);
 
-      const effectiveRadius = PLAYER_RADIUS + 0.04;
-      raycaster.near = 0;
-      raycaster.far = effectiveRadius + moveDist + 0.08;
+          // 親オブジェクトのワールド変換を考慮してローカル座標・ローカル回転へ変換
+          if (parent) {
+            parent.updateWorldMatrix(true, false);
+            obj.position.copy(parent.worldToLocal(tempWorldPos.clone()));
 
-      for (const h of checkHeights) {
-        const origin = new THREE.Vector3(outX, h, outZ);
-
-        for (const ang of angles) {
-          const dirX = Math.sin(ang);
-          const dirZ = Math.cos(ang);
-          raycaster.set(origin, new THREE.Vector3(dirX, 0, dirZ));
-
-          const hits = raycaster.intersectObjects(collidableMeshes, false);
-          for (const hit of hits) {
-            if (hit.distance < effectiveRadius) {
-              raycaster.set(
-                new THREE.Vector3(hit.point.x, Math.max(h + 1.2, eyeY + 1.5), hit.point.z),
-                downDir
-              );
-              raycaster.near = 0;
-              raycaster.far = 12;
-              const downHits = raycaster.intersectObjects(collidableMeshes, false);
-              const surfaceY = downHits.length > 0 ? downHits[0].point.y : hit.point.y;
-
-              if (surfaceY <= feetY + STEP_HEIGHT + 0.02) {
-                continue;
-              }
-
-              const overlap = effectiveRadius - hit.distance;
-              outX -= dirX * overlap;
-              outZ -= dirZ * overlap;
-              origin.set(outX, h, outZ);
-              raycaster.far = effectiveRadius + 0.08;
-            }
+            parent.getWorldQuaternion(parentWorldQuat);
+            invParentWorldQuat.copy(parentWorldQuat).invert();
+            obj.quaternion.copy(invParentWorldQuat).multiply(tempWorldQuat);
+          } else {
+            obj.position.copy(tempWorldPos);
+            obj.quaternion.copy(tempWorldQuat);
           }
         }
       }
-
-      return { x: outX, z: outZ };
     }
 
-    function syncCameraTransform() {
-      viewCamera.position.copy(playerEyePos);
-      viewCamera.rotation.set(pitch, yaw, 0, 'YXZ');
-    }
-
-    function resetPosition() {
-      playerEyePos.copy(initialSpawnPos);
-      yaw = initialYaw;
-      pitch = initialPitch;
-      velocityY = 0;
-      isGrounded = false;
-
-      const groundY = sampleGroundAt(playerEyePos.x, playerEyePos.y, playerEyePos.z);
-      if (groundY !== null) {
-        playerEyePos.y = groundY + EYE_OFFSET_Y;
-        isGrounded = true;
-      }
-
-      syncCameraTransform();
-    }
-
+    // ファイル選択時の処理
     fileInput.addEventListener('change', (event) => {
       const file = event.target.files?.[0];
       if (!file) return;
@@ -480,12 +336,12 @@
         scene.remove(currentModel);
         currentModel = null;
       }
+      trackLoops = [];
+
       if (currentObjectUrl) {
         URL.revokeObjectURL(currentObjectUrl);
       }
 
-      collidableMeshes = [];
-      trackLinks = [];
       currentObjectUrl = URL.createObjectURL(file);
 
       loader.load(
@@ -493,44 +349,16 @@
         (gltf) => {
           currentModel = gltf.scene;
           scene.add(currentModel);
+          fitCameraToObject(currentModel);
 
-          collidableMeshes = collectMeshes(currentModel);
-          const { links, countL, countR } = setupTrackLinks(currentModel);
-          trackLinks = links;
+          const rightLoop = buildTrackLoop(currentModel, 'R', 47);
+          const leftLoop = buildTrackLoop(currentModel, 'L', 47);
 
-          const foundCam = findCameraNamedCamera(currentModel);
-          applyCameraSettingsFromGLB(foundCam);
+          trackLoops = [rightLoop, leftLoop].filter(Boolean);
 
-          if (foundCam) {
-            currentModel.updateMatrixWorld(true);
-            const worldPos = new THREE.Vector3();
-            const worldQuat = new THREE.Quaternion();
-            foundCam.getWorldPosition(worldPos);
-            foundCam.getWorldQuaternion(worldQuat);
-
-            const euler = new THREE.Euler().setFromQuaternion(worldQuat, 'YXZ');
-            initialSpawnPos.copy(worldPos);
-            initialYaw = euler.y;
-            initialPitch = euler.x;
-          } else {
-            const box = new THREE.Box3().setFromObject(currentModel);
-            if (!box.isEmpty()) {
-              const center = box.getCenter(new THREE.Vector3());
-              const size = box.getSize(new THREE.Vector3());
-              initialSpawnPos.set(
-                center.x,
-                box.max.y + EYE_OFFSET_Y,
-                center.z + Math.max(size.z * 0.6, 2.0)
-              );
-            } else {
-              initialSpawnPos.set(0, EYE_OFFSET_Y + 1, 4);
-            }
-            initialYaw = 0;
-            initialPitch = 0;
-          }
-
-          resetPosition();
-          statusEl.textContent = `${file.name} | L_CombinedMat:${countL} / R_CombinedMat:${countR} 巡回中`;
+          const rCount = rightLoop ? rightLoop.nodes.length : 0;
+          const lCount = leftLoop ? leftLoop.nodes.length : 0;
+          statusEl.textContent = `${file.name} (R:${rCount}/47, L:${lCount}/47)`;
         },
         undefined,
         (error) => {
@@ -540,148 +368,23 @@
       );
     });
 
-    window.addEventListener('keydown', (e) => {
-      keys.add(e.code);
-      if (e.code === 'KeyR') {
-        resetPosition();
-      }
-      if (e.code === 'Space' && isGrounded) {
-        velocityY = JUMP_SPEED;
-        isGrounded = false;
-      }
-    });
-
-    window.addEventListener('keyup', (e) => {
-      keys.delete(e.code);
-    });
-
-    let isPointerDragging = false;
-    let lastX = 0;
-    let lastY = 0;
-    const lookSensitivity = 0.003;
-
-    function rotateHead(dx, dy) {
-      yaw -= dx * lookSensitivity;
-      pitch -= dy * lookSensitivity;
-      pitch = Math.max(
-        -Math.PI / 2 + 0.02,
-        Math.min(Math.PI / 2 - 0.02, pitch)
-      );
-    }
-
-    renderer.domElement.addEventListener('pointerdown', (e) => {
-      isPointerDragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
-    });
-
-    window.addEventListener('pointermove', (e) => {
-      if (!isPointerDragging) return;
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      rotateHead(dx, dy);
-    });
-
-    window.addEventListener('pointerup', () => {
-      isPointerDragging = false;
-    });
-
-    window.addEventListener('pointercancel', () => {
-      isPointerDragging = false;
-    });
-
-    function updateFPS(dt) {
-      const prevEyeY = playerEyePos.y;
-      const prevFeetY = prevEyeY - EYE_OFFSET_Y;
-
-      let forwardInput = 0;
-      let rightInput = 0;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) forwardInput += 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) forwardInput -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) rightInput += 1;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) rightInput -= 1;
-
-      const forwardVec = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
-      const rightVec = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-
-      const moveDir = new THREE.Vector3();
-      moveDir.addScaledVector(forwardVec, forwardInput);
-      moveDir.addScaledVector(rightVec, rightInput);
-      if (moveDir.lengthSq() > 0) {
-        moveDir.normalize();
-      }
-
-      const prevX = playerEyePos.x;
-      const prevZ = playerEyePos.z;
-      const rawNextX = prevX + moveDir.x * MOVE_SPEED * dt;
-      const rawNextZ = prevZ + moveDir.z * MOVE_SPEED * dt;
-
-      const resolvedXZ = resolveHorizontalWithSlide(
-        prevX,
-        prevZ,
-        rawNextX,
-        rawNextZ,
-        playerEyePos.y
-      );
-      playerEyePos.x = resolvedXZ.x;
-      playerEyePos.z = resolvedXZ.z;
-
-      velocityY -= GRAVITY * dt;
-      playerEyePos.y += velocityY * dt;
-
-      const midX = (prevX + playerEyePos.x) * 0.5;
-      const midZ = (prevZ + playerEyePos.z) * 0.5;
-      const groundNext = sampleGroundAt(playerEyePos.x, playerEyePos.y, playerEyePos.z, prevFeetY);
-      const groundMid = sampleGroundAt(midX, playerEyePos.y, midZ, prevFeetY);
-
-      let groundY = groundNext;
-      if (groundMid !== null && (groundY === null || groundMid > groundY)) {
-        if (groundMid - prevFeetY <= STEP_HEIGHT) {
-          groundY = groundMid;
-        }
-      }
-
-      if (groundY !== null) {
-        const targetEyeY = groundY + EYE_OFFSET_Y;
-        const currentFeetY = playerEyePos.y - EYE_OFFSET_Y;
-
-        if (
-          (isGrounded && Math.abs(groundY - currentFeetY) <= STEP_HEIGHT && velocityY <= 0) ||
-          (playerEyePos.y <= targetEyeY && velocityY <= 0) ||
-          (prevFeetY >= groundY - 0.15 && currentFeetY <= groundY && velocityY <= 0)
-        ) {
-          playerEyePos.y = targetEyeY;
-          velocityY = 0;
-          isGrounded = true;
-        } else {
-          isGrounded = false;
-        }
-      } else {
-        isGrounded = false;
-      }
-
-      syncCameraTransform();
-    }
-
     window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
-      syncViewCameraAspect();
     });
 
-    let lastTime = performance.now();
-    function animate(now) {
-      requestAnimationFrame(animate);
-      const dt = Math.min((now - lastTime) / 1000, 0.05);
-      lastTime = now;
+    const clock = new THREE.Clock();
 
-      updateTrackLinks(dt);
-      updateFPS(dt);
-      syncViewCameraAspect();
-      renderer.render(scene, viewCamera);
+    function animate() {
+      requestAnimationFrame(animate);
+      const delta = Math.min(clock.getDelta(), 0.05);
+
+      updateTracks(delta);
+      controls.update();
+      renderer.render(scene, camera);
     }
-    requestAnimationFrame(animate);
+    animate();
   </script>
 </body>
 </html>
