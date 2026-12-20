@@ -162,7 +162,7 @@
       speedValueEl.textContent = `${val.toFixed(1)} 駒/秒`;
     });
 
-    // 各メッシュ（R1..R48 / L1..L48）が持つローカル座標・ローカル角度をそのまま保存
+    // ファイル読み込み時の各メッシュ（R1..R48 / L1..L48）の初期座標・初期角度をそのまま記録
     function setupTrackSystem(root) {
       const prefixes = ['R', 'L'];
       const builtTracks = [];
@@ -185,9 +185,9 @@
         }
 
         if (objects.length === TRACK_COUNT && poses.length === TRACK_COUNT) {
-          const items = objects.map((obj, slotIndex) => ({
+          const items = objects.map((obj, baseIndex) => ({
             obj,
-            slotIndex,
+            baseIndex, // 0 -> R1/L1, 1 -> R2/L2 ...
             poses,
           }));
           builtTracks.push({ prefix, items });
@@ -198,24 +198,24 @@
       return builtTracks;
     }
 
-    // i0 -> i1 へ進むとき、i1 が持つローカル座標・ローカル角度へ補間適用
+    // 現在のスロットから次のスロットへ進むとき、移動先メッシュのファイル内角度（quat）へ補間適用
     function updateTracks(phase) {
       for (const track of tracks) {
         for (const item of track.items) {
           const n = item.poses.length;
-          const rawPos = (item.slotIndex + phase) % n;
+          const rawPos = (item.baseIndex + phase) % n;
           const wrappedPos = rawPos < 0 ? rawPos + n : rawPos;
 
-          const i0 = Math.floor(wrappedPos) % n;
-          const i1 = (i0 + 1) % n;
+          const curIndex = Math.floor(wrappedPos) % n;
+          const nextIndex = (curIndex + 1) % n;
           const t = wrappedPos - Math.floor(wrappedPos);
 
-          const p0 = item.poses[i0];
-          const p1 = item.poses[i1];
+          const curPose = item.poses[curIndex];
+          const nextPose = item.poses[nextIndex];
 
-          item.obj.position.lerpVectors(p0.pos, p1.pos, t);
-          item.obj.quaternion.slerpQuaternions(p0.quat, p1.quat, t);
-          item.obj.scale.lerpVectors(p0.scale, p1.scale, t);
+          item.obj.position.lerpVectors(curPose.pos, nextPose.pos, t);
+          item.obj.quaternion.slerpQuaternions(curPose.quat, nextPose.quat, t);
+          item.obj.scale.lerpVectors(curPose.scale, nextPose.scale, t);
         }
       }
     }
