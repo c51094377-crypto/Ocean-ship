@@ -5,11 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GLB Track Viewer (R1-R48 / L1-L48)</title>
   <style>
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: system-ui, -apple-system, sans-serif;
       background-color: #181a1f;
@@ -43,14 +39,9 @@
       cursor: pointer;
       font-size: 14px;
       font-weight: 600;
-      transition: background 0.2s;
     }
-    .file-label:hover {
-      background: #2563eb;
-    }
-    #file-input {
-      display: none;
-    }
+    .file-label:hover { background: #2563eb; }
+    #file-input { display: none; }
     .control-group {
       display: flex;
       align-items: center;
@@ -67,9 +58,7 @@
       font-size: 13px;
       cursor: pointer;
     }
-    button:hover {
-      background: #373e4d;
-    }
+    button:hover { background: #373e4d; }
     input[type="range"] {
       width: 110px;
       accent-color: #3b82f6;
@@ -78,15 +67,12 @@
     #status {
       font-size: 13px;
       color: #cbd5e1;
-      max-width: 340px;
+      max-width: 360px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    #canvas-container {
-      width: 100%;
-      height: 100%;
-    }
+    #canvas-container { width: 100%; height: 100%; }
   </style>
 
   <script type="importmap">
@@ -130,7 +116,6 @@
     const speedValueEl = document.getElementById('speed-value');
     const statusEl = document.getElementById('status');
 
-    // シーン・カメラ・レンダラー
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1e222a);
 
@@ -153,7 +138,6 @@
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
-    // 照明とグリッド
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.4);
     hemiLight.position.set(0, 20, 0);
     scene.add(hemiLight);
@@ -165,16 +149,14 @@
     const grid = new THREE.GridHelper(10, 10, 0x475569, 0x2c323d);
     scene.add(grid);
 
-    // 履帯アニメーション状態
     let currentModel = null;
     let currentObjectUrl = null;
     let isPlaying = true;
-    let tracks = []; // { prefix, items: [{ obj, stations: [{ pos, quat, scale }] }] }
-    let trackPhase = 0; // 0 〜 TRACK_COUNT の連続進行度
+    let tracks = [];
+    let trackPhase = 0;
 
     const loader = new GLTFLoader();
 
-    // UIイベント
     togglePlayBtn.addEventListener('click', () => {
       isPlaying = !isPlaying;
       togglePlayBtn.textContent = isPlaying ? '一時停止' : '再生';
@@ -185,7 +167,8 @@
       speedValueEl.textContent = `${val.toFixed(1)} 駒/秒`;
     });
 
-    // R1..R48 / L1..L48 の初期位置・角度をステーションとして収集
+    // R1..R48 / L1..L48 の初期位置・回転をパス（stations）として記録
+    // ※各オブジェクトをパス追従しやすいように、元の親またはワールド基準で扱う
     function setupTrackSystem(root) {
       root.updateMatrixWorld(true);
       const prefixes = ['R', 'L'];
@@ -199,23 +182,30 @@
           const name = `${prefix}${idx}`;
           const target = root.getObjectByName(name);
           if (!target) {
-            console.warn(`オブジェクト "${name}" が見つかりませんでした。`);
+            console.warn(`オブジェクト "${name}" が見つかりません。`);
             continue;
           }
 
+          // ワールド座標・ワールド回転・ワールドスケールを取得して基準パスとする
+          const worldPos = new THREE.Vector3();
+          const worldQuat = new THREE.Quaternion();
+          const worldScale = new THREE.Vector3();
+          target.getWorldPosition(worldPos);
+          target.getWorldQuaternion(worldQuat);
+          target.getWorldScale(worldScale);
+
           objects.push(target);
           stations.push({
-            pos: target.position.clone(),
-            quat: target.quaternion.clone(),
-            scale: target.scale.clone(),
+            pos: worldPos,
+            quat: worldQuat,
+            scale: worldScale,
           });
         }
 
-        // 48個揃っている場合のみ履帯循環を有効化
         if (objects.length === TRACK_COUNT && stations.length === TRACK_COUNT) {
           const items = objects.map((obj, slotIndex) => ({
             obj,
-            slotIndex, // 0..47（0がR1/L1、1がR2/L2...）
+            slotIndex,
             stations,
           }));
           builtTracks.push({ prefix, items });
@@ -226,12 +216,11 @@
       return builtTracks;
     }
 
-    // 進行度に応じて各履帯パーツの位置・角度を補間更新
+    // ステーション s0 -> s1 へ向かう際、移動先 s1 の角度（quat）へ補間適用する
     function updateTracks(phase) {
       for (const track of tracks) {
         for (const item of track.items) {
           const n = item.stations.length;
-          // 循環インデックス（正の剰余に正規化）
           const rawPos = (item.slotIndex + phase) % n;
           const wrappedPos = rawPos < 0 ? rawPos + n : rawPos;
 
@@ -242,14 +231,39 @@
           const s0 = item.stations[i0];
           const s1 = item.stations[i1];
 
-          item.obj.position.lerpVectors(s0.pos, s1.pos, t);
-          item.obj.quaternion.slerpQuaternions(s0.quat, s1.quat, t);
-          item.obj.scale.lerpVectors(s0.scale, s1.scale, t);
+          // ワールド空間での目標位置・目標回転を計算
+          const targetWorldPos = new THREE.Vector3().lerpVectors(s0.pos, s1.pos, t);
+          const targetWorldQuat = new THREE.Quaternion().slerpQuaternions(s0.quat, s1.quat, t);
+          const targetWorldScale = new THREE.Vector3().lerpVectors(s0.scale, s1.scale, t);
+
+          // 親ノードがある場合でもワールド姿勢が意図通りになるようローカルに変換して適用
+          if (item.obj.parent) {
+            item.obj.parent.updateMatrixWorld(true);
+            const parentWorldQuat = new THREE.Quaternion();
+            const parentWorldScale = new THREE.Vector3();
+            item.obj.parent.getWorldQuaternion(parentWorldQuat);
+            item.obj.parent.getWorldScale(parentWorldScale);
+
+            const localPos = item.obj.parent.worldToLocal(targetWorldPos.clone());
+            const localQuat = parentWorldQuat.clone().invert().multiply(targetWorldQuat);
+            const localScale = new THREE.Vector3(
+              targetWorldScale.x / (parentWorldScale.x || 1),
+              targetWorldScale.y / (parentWorldScale.y || 1),
+              targetWorldScale.z / (parentWorldScale.z || 1)
+            );
+
+            item.obj.position.copy(localPos);
+            item.obj.quaternion.copy(localQuat);
+            item.obj.scale.copy(localScale);
+          } else {
+            item.obj.position.copy(targetWorldPos);
+            item.obj.quaternion.copy(targetWorldQuat);
+            item.obj.scale.copy(targetWorldScale);
+          }
         }
       }
     }
 
-    // モデルを画面中央・適切なサイズに収める処理
     function fitCameraToObject(object) {
       object.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(object);
@@ -274,7 +288,6 @@
       controls.update();
     }
 
-    // ファイル選択時の処理
     fileInput.addEventListener('change', (event) => {
       const file = event.target.files?.[0];
       if (!file) return;
@@ -316,14 +329,12 @@
       );
     });
 
-    // リサイズ対応
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // 描画ループ
     let lastTime = performance.now();
     function animate(now) {
       requestAnimationFrame(animate);
@@ -332,7 +343,7 @@
       lastTime = now;
 
       if (isPlaying && tracks.length > 0) {
-        const speed = parseFloat(speedSlider.value); // 1秒あたり何駒進むか
+        const speed = parseFloat(speedSlider.value);
         trackPhase = (trackPhase + speed * dt) % TRACK_COUNT;
         if (trackPhase < 0) trackPhase += TRACK_COUNT;
         updateTracks(trackPhase);
