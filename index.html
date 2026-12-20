@@ -162,37 +162,30 @@
       speedValueEl.textContent = `${val.toFixed(1)} 駒/秒`;
     });
 
-    // R1..R48 / L1..L48 のファイル内の初期座標・初期回転配置を保存
+    // 各メッシュの「変更しない初期値」を保持する
     function setupTrackSystem(root) {
       const prefixes = ['R', 'L'];
       const builtTracks = [];
 
       for (const prefix of prefixes) {
-        const objects = [];
-        const poses = [];
+        const meshes = [];
 
         for (let i = 1; i <= TRACK_COUNT; i++) {
           const name = `${prefix}${i}`;
           const obj = root.getObjectByName(name);
           if (!obj) break;
 
-          objects.push(obj);
-          poses.push({
+          meshes.push({
             name,
-            pos: obj.position.clone(),
-            quat: obj.quaternion.clone(),
-            rot: obj.rotation.clone(),
-            scale: obj.scale.clone(),
+            obj,
+            initPos: obj.position.clone(),
+            initQuat: obj.quaternion.clone(),
+            initScale: obj.scale.clone(),
           });
         }
 
-        if (objects.length === TRACK_COUNT && poses.length === TRACK_COUNT) {
-          const items = objects.map((obj, baseIndex) => ({
-            obj,
-            baseIndex,
-            poses,
-          }));
-          builtTracks.push({ prefix, items });
+        if (meshes.length === TRACK_COUNT) {
+          builtTracks.push({ prefix, meshes });
         }
       }
 
@@ -200,29 +193,32 @@
       return builtTracks;
     }
 
-    // baseIndex のメッシュが wrappedPos にあるとき、
-    // 移動先メッシュ（targetPose）の座標へ移動し、移動先メッシュの回転配置を適用する
+    // meshes[startIdx] が meshes[targetIdx] の座標へ向かうとき、
+    // meshes[targetIdx].initQuat（移動先メッシュの初期角度）を適用する
     function updateTracks(phase) {
       for (const track of tracks) {
-        for (const item of track.items) {
-          const n = item.poses.length;
-          const rawPos = (item.baseIndex + phase) % n;
+        const meshes = track.meshes;
+        const n = meshes.length;
+
+        for (let mIdx = 0; mIdx < n; mIdx++) {
+          const mover = meshes[mIdx];
+
+          const rawPos = (mIdx + phase) % n;
           const wrappedPos = rawPos < 0 ? rawPos + n : rawPos;
 
-          // 現在いる区間（curIdx -> nextIdx）
           const curIdx = Math.floor(wrappedPos) % n;
           const nextIdx = (curIdx + 1) % n;
           const t = wrappedPos - Math.floor(wrappedPos);
 
-          const curPose = item.poses[curIdx];
-          const nextPose = item.poses[nextIdx];
+          const curMesh = meshes[curIdx];
+          const nextMesh = meshes[nextIdx];
 
           // 座標は現在位置から移動先位置へ補間
-          item.obj.position.lerpVectors(curPose.pos, nextPose.pos, t);
-          item.obj.scale.lerpVectors(curPose.scale, nextPose.scale, t);
+          mover.obj.position.lerpVectors(curMesh.initPos, nextMesh.initPos, t);
+          mover.obj.scale.lerpVectors(curMesh.initScale, nextMesh.initScale, t);
 
-          // 移動先のメッシュ（nextPose）の回転配置を適用
-          item.obj.quaternion.copy(nextPose.quat);
+          // 角度は移動先メッシュの初期角度をそのまま適用
+          mover.obj.quaternion.copy(nextMesh.initQuat);
         }
       }
     }
