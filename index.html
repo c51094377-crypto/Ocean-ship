@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -144,7 +145,7 @@
     const dirBtn = document.getElementById('dir-btn');
     const pauseBtn = document.getElementById('pause-btn');
 
-    let trackSpeed = parseFloat(speedRange.value); // 1秒あたりに進むコマ数
+    let trackSpeed = parseFloat(speedRange.value);
     let trackDirection = 1;
     let isPaused = false;
 
@@ -225,45 +226,22 @@
       controls.update();
     }
 
-    /**
-     * 指定名（例: "R1"）のMeshを優先して探す。Meshが無ければ同名ノードを返す。
-     */
-    function findMeshOrNodeByName(root, name) {
-      let meshMatch = null;
-      let nodeMatch = null;
-
-      root.traverse((obj) => {
-        if (obj.name === name) {
-          if (obj.isMesh && !meshMatch) {
-            meshMatch = obj;
-          } else if (!nodeMatch) {
-            nodeMatch = obj;
-          }
-        }
-      });
-
-      return meshMatch || nodeMatch;
-    }
-
-    /**
-     * プレフィックス（"R" または "L"）の 1〜47 を収集し、
-     * 初期ワールド座標・初期ワールド回転をそのままウェイポイントとして記録する
-     */
-    function createTrackLoop(root, prefix, count = 47) {
+    // "R1"〜"R47" / "L1"〜"L47" の完全一致のみで収集
+    function createExactTrackLoop(root, prefix, count = 47) {
       root.updateMatrixWorld(true);
 
-      const meshes = [];
+      const nodes = [];
       for (let i = 1; i <= count; i++) {
-        const target = findMeshOrNodeByName(root, `${prefix}${i}`);
-        if (target) {
-          meshes.push(target);
+        const exactName = `${prefix}${i}`;
+        const obj = root.getObjectByName(exactName);
+        if (obj) {
+          nodes.push(obj);
         }
       }
 
-      if (meshes.length < 2) return null;
+      if (nodes.length < 2) return null;
 
-      // 各メッシュの初期ワールド位置・回転を基準点（スロット 0〜n-1）として保存
-      const slots = meshes.map((obj) => {
+      const slots = nodes.map((obj) => {
         const worldPos = new THREE.Vector3();
         const worldQuat = new THREE.Quaternion();
         obj.getWorldPosition(worldPos);
@@ -272,9 +250,9 @@
       });
 
       return {
-        meshes,
+        nodes,
         slots,
-        step: 0 // 0〜slots.length の連続値
+        offset: 0
       };
     }
 
@@ -312,27 +290,26 @@
         const n = loop.slots.length;
 
         if (!isPaused) {
-          loop.step = (loop.step + delta * trackSpeed * trackDirection) % n;
-          if (loop.step < 0) {
-            loop.step += n;
+          loop.offset = (loop.offset + delta * trackSpeed * trackDirection) % n;
+          if (loop.offset < 0) {
+            loop.offset += n;
           }
         }
 
-        // 各メッシュ i は自分の初期スロット i から loop.step だけ進んだ位置・角度へ補間される
         for (let i = 0; i < n; i++) {
-          const obj = loop.meshes[i];
-          let posFloat = (i + loop.step) % n;
+          const obj = loop.nodes[i];
+          let posFloat = (i + loop.offset) % n;
           if (posFloat < 0) posFloat += n;
 
           const idxA = Math.floor(posFloat) % n;
           const idxB = (idxA + 1) % n;
-          const t = posFloat - Math.floor(posFloat);
+          const alpha = posFloat - Math.floor(posFloat);
 
           const slotA = loop.slots[idxA];
           const slotB = loop.slots[idxB];
 
-          interpPos.lerpVectors(slotA.worldPos, slotB.worldPos, t);
-          interpQuat.slerpQuaternions(slotA.worldQuat, slotB.worldQuat, t);
+          interpPos.lerpVectors(slotA.worldPos, slotB.worldPos, alpha);
+          interpQuat.slerpQuaternions(slotA.worldQuat, slotB.worldQuat, alpha);
 
           setWorldTransform(obj, interpPos, interpQuat);
         }
@@ -361,19 +338,17 @@
         currentObjectUrl,
         (gltf) => {
           currentModel = gltf.scene;
-          // モデル自体の position / rotation / scale は一切変更しない
           scene.add(currentModel);
           currentModel.updateMatrixWorld(true);
 
-          const rLoop = createTrackLoop(currentModel, 'R', 47);
-          const lLoop = createTrackLoop(currentModel, 'L', 47);
+          const rLoop = createExactTrackLoop(currentModel, 'R', 47);
+          const lLoop = createExactTrackLoop(currentModel, 'L', 47);
           trackLoops = [rLoop, lLoop].filter(Boolean);
 
-          // カメラのみをモデルに向けて合わせる（モデルの初期座標は触らない）
           focusCameraOnly(currentModel);
 
-          const rCount = rLoop ? rLoop.meshes.length : 0;
-          const lCount = lLoop ? lLoop.meshes.length : 0;
+          const rCount = rLoop ? rLoop.nodes.length : 0;
+          const lCount = lLoop ? lLoop.nodes.length : 0;
           statusEl.textContent = `${file.name} | R:${rCount}/47, L:${lCount}/47`;
         },
         undefined,
