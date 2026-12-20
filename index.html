@@ -110,8 +110,8 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
     const EYE_OFFSET_Y = 1.81; // レイキャスト基準: Y - 1.81 が足元
-    const PLAYER_RADIUS = 0.28;
-    const STEP_HEIGHT = 0.65; // 階段・段差を登れる高さ上限
+    const PLAYER_RADIUS = 0.32;
+    const STEP_HEIGHT = 0.75; // 階段・段差を登れる高さ上限
     const MOVE_SPEED = 4.5;
     const GRAVITY = 20.0;
     const JUMP_SPEED = 7.5;
@@ -123,7 +123,6 @@
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1e222a);
 
-    // 視点用カメラ（GLB内の "camera" パラメータをコピーし、歪みのない独立カメラとして運用）
     const viewCamera = new THREE.PerspectiveCamera(
       60,
       window.innerWidth / window.innerHeight,
@@ -140,7 +139,6 @@
     renderer.toneMappingExposure = 1.0;
     container.appendChild(renderer.domElement);
 
-    // 照明とグリッド
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1.5);
     hemiLight.position.set(0, 20, 0);
     scene.add(hemiLight);
@@ -156,7 +154,6 @@
     let currentObjectUrl = null;
     let collidableMeshes = [];
 
-    // プレイヤー目線位置と首の向き（yaw = 左右, pitch = 上下）
     const playerEyePos = new THREE.Vector3(0, EYE_OFFSET_Y + 1, 4);
     let yaw = 0;
     let pitch = 0;
@@ -200,7 +197,6 @@
       return exact || partial;
     }
 
-    // 画面サイズに応じた正しいアスペクト比を維持（引き伸ばし防止）
     function syncViewCameraAspect() {
       const width = container.clientWidth || window.innerWidth;
       const height = container.clientHeight || window.innerHeight;
@@ -213,7 +209,6 @@
       }
     }
 
-    // GLB内の "camera" からFOVや近遠クリップだけを取り込み、スケール歪みなしで適用
     function applyCameraSettingsFromGLB(foundCam) {
       viewCamera.scale.set(1, 1, 1);
       if (foundCam && foundCam.isPerspectiveCamera) {
@@ -234,18 +229,18 @@
       if (collidableMeshes.length === 0) return null;
 
       const currentFeetY = eyeY - EYE_OFFSET_Y;
-      const rayOriginY = Math.max(eyeY + 0.5, currentFeetY + STEP_HEIGHT + 0.6);
+      const rayOriginY = Math.max(eyeY + 0.8, currentFeetY + STEP_HEIGHT + 0.8);
       raycaster.set(new THREE.Vector3(x, rayOriginY, z), downDir);
       raycaster.near = 0;
-      raycaster.far = 300;
+      raycaster.far = 350;
 
       const hits = raycaster.intersectObjects(collidableMeshes, false);
       if (hits.length === 0) return null;
 
-      // 現在の足元から登れる段差（STEP_HEIGHT以内）または足元以下の面で最も高い面を取得
       let bestGroundY = null;
       for (const hit of hits) {
         const y = hit.point.y;
+        // 現在の足元から登れる段差（STEP_HEIGHT以内）または足元以下の面で最も高い面
         if (y <= currentFeetY + STEP_HEIGHT) {
           if (bestGroundY === null || y > bestGroundY) {
             bestGroundY = y;
@@ -260,52 +255,84 @@
       return bestGroundY;
     }
 
-    // 移動先(nextX, nextZ)に「登れない高い壁（STEP_HEIGHT超）」があるかチェック
-    function isBlockedByHighWall(nextX, nextZ, eyeY) {
-      if (collidableMeshes.length === 0) return false;
+    // 薄いメッシュも含めて周辺・左右・前方からのヒットを検出し、登れない壁なら押し戻す
+    function resolveHorizontalWithSlide(prevX, prevZ, nextX, nextZ, eyeY) {
+      if (collidableMeshes.length === 0) {
+        return { x: nextX, z: nextZ };
+      }
 
       const feetY = eyeY - EYE_OFFSET_Y;
-      // 階段高さ（feetY + STEP_HEIGHT）より高い位置の壁・障害物のみ判定
-      const wallCheckHeights = [feetY + STEP_HEIGHT + 0.2, eyeY - 0.25];
-      const probeOffsets = [
-        [0, 0],
-        [PLAYER_RADIUS, 0],
-        [-PLAYER_RADIUS, 0],
-        [0, PLAYER_RADIUS],
-        [0, -PLAYER_RADIUS]
+      let outX = nextX;
+      let outZ = nextZ;
+
+      const dx = outX - prevX;
+      const dz = outZ - prevZ;
+      const moveDist = Math.hypot(dx, dz);
+
+      // 判定高さ：登れる段差（feetY + STEP_HEIGHT）より高い位置の胴体・目線付近
+      const checkHeights = [
+        feetY + STEP_HEIGHT + 0.15,
+        feetY + 1.15,
+        eyeY - 0.25
       ];
 
-      // 移動先の周囲に、足元より高いメッシュ面が存在し、かつその床面が登れない高さか確認
-      for (const [ox, oz] of probeOffsets) {
-        const px = nextX + ox;
-        const pz = nextZ + oz;
+      // 移動方向＋左右扇形＋周囲8方向のチェック角度
+      const baseAngle = moveDist > 1e-5 ? Math.atan2(dx, dz) : 0;
+      const angles = [
+        baseAngle,
+        baseAngle - 0.35,
+        baseAngle + 0.35,
+        baseAngle - 0.75,
+        baseAngle + 0.75,
+        baseAngle - 1.35,
+        baseAngle + 1.35,
+        0,
+        Math.PI * 0.5,
+        Math.PI,
+        -Math.PI * 0.5
+      ];
 
-        // 水平方向レイで壁との近接チェック
-        for (const h of wallCheckHeights) {
-          const origin = new THREE.Vector3(playerEyePos.x, h, playerEyePos.z);
-          const dx = px - playerEyePos.x;
-          const dz = pz - playerEyePos.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist > 1e-5) {
-            raycaster.set(origin, new THREE.Vector3(dx / dist, 0, dz / dist));
-            raycaster.near = 0;
-            raycaster.far = dist + PLAYER_RADIUS * 0.5;
-            const hits = raycaster.intersectObjects(collidableMeshes, false);
-            if (hits.length > 0 && hits[0].distance <= dist + PLAYER_RADIUS * 0.5) {
-              // ヒット地点の上面高さを下向きレイで確認し、STEP_HEIGHTを超える段差/壁ならブロック
-              raycaster.set(new THREE.Vector3(hits[0].point.x, eyeY + 2.0, hits[0].point.z), downDir);
+      raycaster.near = 0;
+      raycaster.far = PLAYER_RADIUS + moveDist + 0.05;
+
+      for (const h of checkHeights) {
+        const origin = new THREE.Vector3(outX, h, outZ);
+
+        for (const ang of angles) {
+          const dirX = Math.sin(ang);
+          const dirZ = Math.cos(ang);
+          raycaster.set(origin, new THREE.Vector3(dirX, 0, dirZ));
+
+          const hits = raycaster.intersectObjects(collidableMeshes, false);
+          for (const hit of hits) {
+            if (hit.distance < PLAYER_RADIUS) {
+              // ヒット地点の上面高さを下向きレイで確認し、STEP_HEIGHT以下の踏面・段差なら登坂許可
+              raycaster.set(
+                new THREE.Vector3(hit.point.x, Math.max(h + 1.0, eyeY + 1.5), hit.point.z),
+                downDir
+              );
               raycaster.near = 0;
               raycaster.far = 10;
               const downHits = raycaster.intersectObjects(collidableMeshes, false);
-              if (downHits.length > 0 && downHits[0].point.y > feetY + STEP_HEIGHT) {
-                return true;
+              const surfaceY = downHits.length > 0 ? downHits[0].point.y : hit.point.y;
+
+              // 登れる高さ（STEP_HEIGHT以内）なら壁扱いせず通過（階段を登る）
+              if (surfaceY <= feetY + STEP_HEIGHT + 0.02) {
+                continue;
               }
+
+              // 壁・薄いメッシュ・登れない段差として押し戻し（スライド）
+              const overlap = PLAYER_RADIUS - hit.distance;
+              outX -= dirX * overlap;
+              outZ -= dirZ * overlap;
+              origin.set(outX, h, outZ);
+              raycaster.far = PLAYER_RADIUS + 0.05;
             }
           }
         }
       }
 
-      return false;
+      return { x: outX, z: outZ };
     }
 
     function syncCameraTransform() {
@@ -414,7 +441,6 @@
       keys.delete(e.code);
     });
 
-    // 画面ドラッグ／タッチ操作で首を回すように視点回転
     let isPointerDragging = false;
     let lastX = 0;
     let lastY = 0;
@@ -470,35 +496,36 @@
         moveDir.normalize();
       }
 
-      const nextX = playerEyePos.x + moveDir.x * MOVE_SPEED * dt;
-      const nextZ = playerEyePos.z + moveDir.z * MOVE_SPEED * dt;
+      const prevX = playerEyePos.x;
+      const prevZ = playerEyePos.z;
+      const rawNextX = prevX + moveDir.x * MOVE_SPEED * dt;
+      const rawNextZ = prevZ + moveDir.z * MOVE_SPEED * dt;
 
-      // 登れない高い壁でなければX/Z移動を適用（階段の段差はSTEP_HEIGHT以内ならそのまま通す）
-      if (!isBlockedByHighWall(nextX, nextZ, playerEyePos.y)) {
-        playerEyePos.x = nextX;
-        playerEyePos.z = nextZ;
-      }
+      const resolvedXZ = resolveHorizontalWithSlide(
+        prevX,
+        prevZ,
+        rawNextX,
+        rawNextZ,
+        playerEyePos.y
+      );
+      playerEyePos.x = resolvedXZ.x;
+      playerEyePos.z = resolvedXZ.z;
 
       // 重力適用
       velocityY -= GRAVITY * dt;
       playerEyePos.y += velocityY * dt;
 
-      // レイキャスト基準（Y - 1.81 が足元）による地面・階段の昇降判定
+      // レイキャスト基準（Y - 1.81 が足元）による地面・階段昇降判定
       const groundY = sampleGroundAt(playerEyePos.x, playerEyePos.y, playerEyePos.z);
 
       if (groundY !== null) {
         const targetEyeY = groundY + EYE_OFFSET_Y;
         const currentFeetY = playerEyePos.y - EYE_OFFSET_Y;
 
-        // 接地中または階段を登る際（足元が地面高さ以下、かつ登れる段差STEP_HEIGHT以内）に床へ追従
         if (
-          (isGrounded && groundY - currentFeetY <= STEP_HEIGHT && velocityY <= 0) ||
-          (!isGrounded && playerEyePos.y <= targetEyeY && velocityY <= 0)
+          (isGrounded && Math.abs(groundY - currentFeetY) <= STEP_HEIGHT && velocityY <= 0) ||
+          (playerEyePos.y <= targetEyeY && velocityY <= 0)
         ) {
-          playerEyePos.y = targetEyeY;
-          velocityY = 0;
-          isGrounded = true;
-        } else if (playerEyePos.y < targetEyeY && velocityY <= 0) {
           playerEyePos.y = targetEyeY;
           velocityY = 0;
           isGrounded = true;
