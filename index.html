@@ -117,10 +117,10 @@
     const GRAVITY = 22.0;
     const JUMP_SPEED = 7.5;
 
-    // 履帯（L1〜L47 / R1〜R47）の各コマの移動・角度追従スピード（ゆっくり滑らか）
+    // L1→L2→...→L47→L1 / R1→R2→...→R47→R1 の移動・回転スピード（ゆっくり滑らか）
     const TRACK_MOVE_SPEED = 2.0;
     const TRACK_ROT_SPEED = 2.0;
-    const TRACK_STEP_THRESHOLD = 0.02;
+    const TRACK_ARRIVE_DIST = 0.02;
 
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('file-input');
@@ -188,26 +188,21 @@
       return meshes;
     }
 
-    // "L1"〜"L47", "R1"〜"R47" 形式の履帯コマ名を抽出
-    function parseTrackLinkName(name) {
+    // "L1"〜"L47" および "R1"〜"R47" の厳密名のみ取得
+    function parseExactLR1to47(name) {
       if (!name) return null;
-      const trimmed = name.trim();
-      const match = trimmed.match(/^(?:track[_-]?)?([lr])[_-]?0*(\d{1,2})(?:[._-].*)?$/i);
-      if (!match) return null;
-      const side = match[1].toUpperCase();
-      const num = parseInt(match[2], 10);
-      if (num < 1 || num > 47) return null;
-      return { side, num };
+      const m = name.match(/^([LR])([1-9]|[1-3][0-9]|4[0-7])$/);
+      if (!m) return null;
+      return { side: m[1], num: parseInt(m[2], 10) };
     }
 
-    // 各履帯コマ（L1→L2→...→L47→L1 / R1→R2→...→R47→R1）が次のコマの座標と角度へ巡回する設定を構築
     function setupTrackLinks(root) {
       root.updateMatrixWorld(true);
       const mapL = new Map();
       const mapR = new Map();
 
       root.traverse((obj) => {
-        const parsed = parseTrackLinkName(obj.name);
+        const parsed = parseExactLR1to47(obj.name);
         if (!parsed) return;
 
         const worldPos = new THREE.Vector3();
@@ -217,15 +212,14 @@
 
         const entry = {
           obj,
-          side: parsed.side,
           index: parsed.num,
-          initPos: worldPos.clone(),
-          initQuat: worldQuat.clone()
+          pos: worldPos.clone(),
+          quat: worldQuat.clone()
         };
 
-        if (parsed.side === 'L' && !mapL.has(parsed.num)) {
+        if (parsed.side === 'L') {
           mapL.set(parsed.num, entry);
-        } else if (parsed.side === 'R' && !mapR.has(parsed.num)) {
+        } else {
           mapR.set(parsed.num, entry);
         }
       });
@@ -237,18 +231,17 @@
       for (const group of [listL, listR]) {
         if (group.length < 2) continue;
 
-        // 履帯ループ上の各ステーション（初期位置と初期角度）
         const stations = group.map((item) => ({
-          pos: item.initPos.clone(),
-          quat: item.initQuat.clone()
+          pos: item.pos.clone(),
+          quat: item.quat.clone()
         }));
 
+        // L1→L2→...→L47→L1（またはR1→R2→...→R47→R1）の順番で次のステーションへ進める
         group.forEach((item, idx) => {
           links.push({
             obj: item.obj,
             stations,
-            // 各コマは自分の次のステーション（例: L1ならL2、L47ならL1）へ向かう
-            targetStationIdx: (idx + 1) % stations.length
+            nextIdx: (idx + 1) % stations.length
           });
         });
       }
@@ -256,7 +249,6 @@
       return { links, countL: listL.length, countR: listR.length };
     }
 
-    // 毎フレーム、各履帯コマを次のステーションの座標・角度へゆっくり滑らかに移動
     function updateTrackLinks(dt) {
       if (trackLinks.length === 0) return;
 
@@ -271,7 +263,7 @@
 
       for (const link of trackLinks) {
         const { obj, stations } = link;
-        const goal = stations[link.targetStationIdx];
+        const goal = stations[link.nextIdx];
 
         obj.getWorldPosition(curPos);
         obj.getWorldQuaternion(curQuat);
@@ -293,10 +285,11 @@
           obj.quaternion.copy(curQuat);
         }
 
-        const dist = curPos.distanceTo(goal.pos);
-        const angleDiff = curQuat.angleTo(goal.quat);
-        if (dist <= TRACK_STEP_THRESHOLD && angleDiff <= 0.04) {
-          link.targetStationIdx = (link.targetStationIdx + 1) % stations.length;
+        if (
+          curPos.distanceTo(goal.pos) <= TRACK_ARRIVE_DIST &&
+          curQuat.angleTo(goal.quat) <= 0.03
+        ) {
+          link.nextIdx = (link.nextIdx + 1) % stations.length;
         }
       }
 
@@ -534,7 +527,7 @@
           }
 
           resetPosition();
-          statusEl.textContent = `${file.name} | 履帯 L:${countL} / R:${countR} 稼働中`;
+          statusEl.textContent = `${file.name} | L:${countL} / R:${countR} 巡回中`;
         },
         undefined,
         (error) => {
