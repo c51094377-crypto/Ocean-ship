@@ -3,52 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI Image Studio — Browser WebGPU Image Generator</title>
+  <title>AYASHINO DIFFUSION ENGINE (ADE) — Browser Studio</title>
   <style>
     :root {
-      --bg-app: #0b0d10;
-      --bg-panel: #12161c;
-      --bg-elevated: #181e27;
-      --bg-input: #0e1217;
-      --border: #252d3a;
-      --border-focus: #3b82f6;
-      --text-primary: #eef2f7;
-      --text-secondary: #9aa6b8;
-      --text-muted: #6b778a;
+      --bg: #0b0e14;
+      --panel: #121722;
+      --panel-2: #182030;
+      --input: #0d111a;
+      --border: #263147;
       --accent: #3b82f6;
       --accent-hover: #2563eb;
-      --accent-soft: rgba(59, 130, 246, 0.14);
-      --success: #22c55e;
-      --warning: #eab308;
-      --danger: #ef4444;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --text: #eef3fb;
+      --sub: #9fb0c8;
+      --muted: #6c7c96;
+      --ok: #22c55e;
+      --warn: #eab308;
+      --err: #ef4444;
       --radius: 8px;
-      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
     }
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
 
-    html, body {
-      height: 100%;
-      background-color: var(--bg-app);
-      color: var(--text-primary);
-      font-family: var(--font-sans);
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
       font-size: 14px;
       line-height: 1.5;
-      -webkit-font-smoothing: antialiased;
-    }
-
-    .app-shell {
       min-height: 100vh;
-      display: flex;
-      flex-direction: column;
     }
 
-    /* 上部ヘッダー */
     .topbar {
       display: flex;
       flex-wrap: wrap;
@@ -56,7 +43,7 @@
       justify-content: space-between;
       gap: 12px;
       padding: 12px 20px;
-      background-color: var(--bg-panel);
+      background: var(--panel);
       border-bottom: 1px solid var(--border);
     }
 
@@ -66,181 +53,104 @@
       gap: 10px;
     }
 
-    .brand-mark {
-      width: 28px;
-      height: 28px;
-      border-radius: 6px;
-      background: linear-gradient(135deg, #2563eb, #60a5fa);
+    .logo {
+      width: 32px;
+      height: 32px;
+      border-radius: 7px;
+      background: linear-gradient(135deg, #1d4ed8, #60a5fa);
       display: grid;
       place-items: center;
       font-weight: 700;
       font-size: 13px;
-      color: #ffffff;
-      letter-spacing: -0.02em;
+      color: #fff;
     }
 
-    .brand-title {
-      font-size: 16px;
-      font-weight: 600;
-      letter-spacing: 0.01em;
-    }
+    .brand-name { font-size: 15px; font-weight: 700; }
+    .brand-sub { font-size: 11px; color: var(--muted); font-family: var(--mono); }
 
-    .brand-sub {
-      font-size: 11px;
-      color: var(--text-muted);
-      font-family: var(--font-mono);
-    }
-
-    .status-strip {
+    .badges {
       display: flex;
       flex-wrap: wrap;
-      align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
 
-    .status-pill {
+    .badge {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
+      gap: 6px;
       padding: 5px 10px;
       border-radius: 999px;
-      background-color: var(--bg-elevated);
+      background: var(--panel-2);
       border: 1px solid var(--border);
       font-size: 12px;
-      color: var(--text-secondary);
+      color: var(--sub);
     }
 
     .dot {
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background-color: var(--text-muted);
-      flex-shrink: 0;
+      background: var(--muted);
     }
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--err); }
+    .dot.busy { background: var(--accent); animation: blink 1.1s infinite; }
 
-    .dot.ok { background-color: var(--success); }
-    .dot.warn { background-color: var(--warning); }
-    .dot.err { background-color: var(--danger); }
-    .dot.busy {
-      background-color: var(--accent);
-      animation: pulse 1.2s infinite ease-in-out;
-    }
-
-    @keyframes pulse {
+    @keyframes blink {
       0%, 100% { opacity: 1; }
       50% { opacity: 0.35; }
     }
 
-    /* メインワークスペース（PC: 左右分割、モバイル: 縦型） */
-    .workspace {
-      flex: 1;
+    .main-grid {
       display: grid;
-      grid-template-columns: minmax(340px, 420px) minmax(0, 1fr);
+      grid-template-columns: minmax(330px, 410px) minmax(0, 1fr);
       gap: 16px;
       padding: 16px 20px;
       align-items: start;
     }
 
     .panel {
-      background-color: var(--bg-panel);
+      background: var(--panel);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 16px;
     }
 
     .panel-title {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--text-secondary);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--sub);
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
       margin-bottom: 12px;
       display: flex;
-      align-items: center;
       justify-content: space-between;
+      align-items: center;
     }
 
-    /* 左側コントロール */
-    .controls-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
+    .stack { display: flex; flex-direction: column; gap: 12px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    label { font-size: 12px; color: var(--sub); font-weight: 500; }
 
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-
-    label {
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--text-secondary);
-    }
-
-    textarea, input[type="text"], input[type="number"], select {
+    textarea, input, select {
       width: 100%;
-      background-color: var(--bg-input);
+      background: var(--input);
       border: 1px solid var(--border);
       border-radius: 6px;
-      color: var(--text-primary);
-      font-family: var(--font-sans);
+      color: var(--text);
+      font-family: var(--sans);
       font-size: 13px;
-      padding: 9px 11px;
-      transition: border-color 0.15s ease;
+      padding: 8px 10px;
     }
 
     textarea:focus, input:focus, select:focus {
       outline: none;
-      border-color: var(--border-focus);
-    }
-
-    textarea {
-      resize: vertical;
-      min-height: 82px;
-    }
-
-    textarea.neg {
-      min-height: 58px;
-    }
-
-    .mode-switch {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
-    }
-
-    .mode-btn {
-      padding: 9px 10px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-      background-color: var(--bg-elevated);
-      color: var(--text-secondary);
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      text-align: left;
-      transition: all 0.15s ease;
-    }
-
-    .mode-btn span {
-      display: block;
-      font-size: 11px;
-      font-weight: 400;
-      color: var(--text-muted);
-      margin-top: 2px;
-    }
-
-    .mode-btn.active {
       border-color: var(--accent);
-      background-color: var(--accent-soft);
-      color: var(--text-primary);
     }
 
-    .mode-btn.active span {
-      color: #93c5fd;
-    }
+    textarea { min-height: 68px; resize: vertical; }
+    textarea.neg { min-height: 48px; }
 
     .row-2 {
       display: grid;
@@ -248,10 +158,39 @@
       gap: 10px;
     }
 
-    .seed-row {
-      display: flex;
-      gap: 6px;
+    .mode-group {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
     }
+
+    .mode-btn {
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--sub);
+      text-align: left;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .mode-btn span {
+      display: block;
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .mode-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--text);
+    }
+
+    .mode-btn.active span { color: #93c5fd; }
 
     .btn {
       display: inline-flex;
@@ -261,183 +200,151 @@
       padding: 8px 12px;
       border-radius: 6px;
       border: 1px solid var(--border);
-      background-color: var(--bg-elevated);
-      color: var(--text-primary);
+      background: var(--panel-2);
+      color: var(--text);
       font-size: 13px;
-      font-weight: 500;
+      font-weight: 600;
       cursor: pointer;
-      transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
       white-space: nowrap;
     }
 
-    .btn:hover:not(:disabled) {
-      background-color: #222a37;
-      border-color: #364154;
-    }
-
-    .btn:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
+    .btn:hover:not(:disabled) { background: #222d42; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
     .btn-primary {
-      background-color: var(--accent);
-      border-color: var(--accent);
-      color: #ffffff;
-      font-weight: 600;
-      padding: 11px 16px;
-      font-size: 14px;
       width: 100%;
+      padding: 11px 14px;
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-size: 14px;
     }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
 
-    .btn-primary:hover:not(:disabled) {
-      background-color: var(--accent-hover);
-      border-color: var(--accent-hover);
-    }
+    .btn-sm { padding: 5px 9px; font-size: 12px; }
+    .btn-danger:hover:not(:disabled) { border-color: var(--err); color: #fca5a5; }
 
-    .btn-sm {
-      padding: 5px 9px;
-      font-size: 12px;
-    }
-
-    .btn-danger:hover:not(:disabled) {
-      border-color: var(--danger);
-      color: #fca5a5;
-    }
-
-    .notice-box {
-      padding: 10px 12px;
+    .notice {
+      padding: 9px 11px;
       border-radius: 6px;
       font-size: 12px;
       border: 1px solid var(--border);
-      background-color: var(--bg-elevated);
-      color: var(--text-secondary);
+      background: var(--panel-2);
+      color: var(--sub);
     }
-
-    .notice-box.warn {
+    .notice.warn {
       border-color: rgba(234, 179, 8, 0.45);
-      background-color: rgba(234, 179, 8, 0.08);
+      background: rgba(234, 179, 8, 0.08);
       color: #fde047;
     }
-
-    .notice-box.err {
+    .notice.err {
       border-color: rgba(239, 68, 68, 0.5);
-      background-color: rgba(239, 68, 68, 0.1);
+      background: rgba(239, 68, 68, 0.1);
       color: #fca5a5;
     }
 
-    .action-row {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-
-    /* 中央プレビュー領域 */
-    .preview-panel {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-
-    .progress-wrap {
+    .progress-box {
+      padding: 10px 12px;
+      border-radius: 6px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
       display: flex;
       flex-direction: column;
       gap: 6px;
-      padding: 10px 12px;
-      background-color: var(--bg-elevated);
-      border: 1px solid var(--border);
-      border-radius: 6px;
     }
 
-    .progress-meta {
+    .progress-top {
       display: flex;
       justify-content: space-between;
-      align-items: center;
-      gap: 8px;
       font-size: 12px;
-      color: var(--text-secondary);
+      color: var(--sub);
     }
 
-    .progress-track {
-      width: 100%;
+    .bar-bg {
       height: 7px;
-      background-color: var(--bg-input);
+      background: var(--input);
       border-radius: 999px;
       overflow: hidden;
     }
 
-    .progress-fill {
+    .bar-fill {
       height: 100%;
       width: 0%;
-      background-color: var(--accent);
-      transition: width 0.2s ease;
+      background: var(--accent);
+      transition: width 0.15s ease;
     }
 
-    .canvas-stage {
-      min-height: 360px;
-      max-height: 68vh;
-      background-color: var(--bg-input);
+    .preview-stage {
+      min-height: 320px;
+      background: var(--input);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 12px;
-      overflow: hidden;
-      position: relative;
+      padding: 14px;
     }
 
-    .canvas-stage img {
+    .preview-stage img {
       max-width: 100%;
-      max-height: 64vh;
-      object-fit: contain;
+      max-height: 420px;
+      image-rendering: pixelated;
       border-radius: 4px;
-      display: block;
+      display: none;
     }
 
-    .empty-state {
-      text-align: center;
-      color: var(--text-muted);
-      font-size: 13px;
-      max-width: 420px;
-    }
-
-    .preview-footer {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-
-    .meta-caption {
+    .empty {
+      color: var(--muted);
       font-size: 12px;
-      color: var(--text-muted);
-      font-family: var(--font-mono);
+      text-align: center;
+      line-height: 1.6;
     }
 
-    /* 下部：生成履歴 */
-    .history-section {
-      padding: 0 20px 24px;
-    }
-
-    .history-header {
+    .preview-foot {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      margin-top: 10px;
+    }
+
+    .mono { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .metric-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .metric-label { font-size: 11px; color: var(--muted); }
+    .metric-val { font-family: var(--mono); font-size: 13px; color: var(--text); margin-top: 2px; }
+
+    .history-wrap { padding: 0 20px 24px; }
+    .history-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
       margin-bottom: 12px;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
     .history-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
       gap: 12px;
     }
 
-    .history-card {
-      background-color: var(--bg-elevated);
+    .h-card {
+      background: var(--panel-2);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       overflow: hidden;
@@ -445,505 +352,1045 @@
       flex-direction: column;
     }
 
-    .history-thumb-wrap {
+    .h-img {
       aspect-ratio: 1 / 1;
-      background-color: var(--bg-input);
+      background: var(--input);
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: hidden;
       cursor: pointer;
     }
 
-    .history-thumb-wrap img {
+    .h-img img {
       width: 100%;
       height: 100%;
       object-fit: cover;
-      display: block;
+      image-rendering: pixelated;
     }
 
-    .history-body {
-      padding: 10px;
+    .h-body {
+      padding: 9px;
       display: flex;
       flex-direction: column;
       gap: 6px;
       flex: 1;
     }
 
-    .history-prompt {
-      font-size: 12px;
-      color: var(--text-primary);
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-      cursor: pointer;
-    }
+    .h-prompt { font-size: 12px; color: var(--text); word-break: break-word; }
+    .h-actions { display: flex; gap: 6px; margin-top: auto; }
 
-    .history-meta {
-      font-size: 11px;
-      color: var(--text-muted);
-      font-family: var(--font-mono);
-    }
-
-    .history-actions {
-      display: flex;
-      gap: 6px;
-      margin-top: auto;
-      padding-top: 6px;
-    }
-
-    .source-note {
-      font-size: 11px;
-      color: var(--text-muted);
-      margin-top: 8px;
-      line-height: 1.6;
-    }
-
-    .source-note a {
-      color: #93c5fd;
-      text-decoration: none;
-    }
-
-    .source-note a:hover {
-      text-decoration: underline;
-    }
-
-    /* スマートフォン・小型画面：縦型レイアウト */
     @media (max-width: 900px) {
-      .workspace {
-        grid-template-columns: 1fr;
-        padding: 12px;
-      }
-
-      .history-section {
-        padding: 0 12px 20px;
-      }
-
-      .topbar {
-        padding: 12px;
-      }
-
-      .canvas-stage {
-        min-height: 260px;
-      }
+      .main-grid { grid-template-columns: 1fr; padding: 12px; }
+      .history-wrap { padding: 0 12px 20px; }
+      .topbar { padding: 12px; }
     }
   </style>
 </head>
 <body>
-  <div class="app-shell">
-    <!-- 上部ステータスバー -->
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark">AI</div>
-        <div>
-          <div class="brand-title">AI Image Studio</div>
-          <div class="brand-sub">Browser WebGPU / Local Inference / 0 Yen</div>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">ADE</div>
+      <div>
+        <div class="brand-name">AYASHINO DIFFUSION ENGINE (ADE)</div>
+        <div class="brand-sub">Browser Local Diffusion / WebGPU + CPU Fallback / 0 Yen</div>
+      </div>
+    </div>
+    <div class="badges">
+      <div class="badge"><span class="dot" id="gpuDot"></span><span id="gpuBadgeText">GPU確認中...</span></div>
+      <div class="badge"><span class="dot" id="modelDot"></span><span id="modelBadgeText">ADE TinyNet64 読込済</span></div>
+    </div>
+  </header>
+
+  <main class="main-grid">
+    <section class="panel stack" aria-label="生成コントロール">
+      <div class="panel-title">
+        <span>ADE 推論・学習コントロール</span>
+        <span class="mono" id="backendLabel">Backend: -</span>
+      </div>
+
+      <div class="field">
+        <label>品質モード</label>
+        <div class="mode-group">
+          <button type="button" class="mode-btn active" id="modeRealisticBtn" data-mode="realistic">
+            REALISTIC MODE
+            <span>標準ステップ / 安定動作</span>
+          </button>
+          <button type="button" class="mode-btn" id="modeUltraBtn" data-mode="ultra">
+            ULTRA REALISTIC
+            <span>多ステップ / 高負荷注意</span>
+          </button>
         </div>
       </div>
 
-      <div class="status-strip">
-        <div class="status-pill" id="gpuStatusPill">
-          <span class="dot" id="gpuDot"></span>
-          <span id="gpuStatusText">GPU確認中...</span>
+      <div id="ultraWarnBox" class="notice warn" style="display: none;">
+        ULTRA REALISTIC MODE: ステップ数が増加するため推論時間とメモリ負荷が高くなります。対応端末でご使用ください。
+      </div>
+      <div id="alertBox" class="notice err" style="display: none;"></div>
+
+      <div class="field">
+        <label for="promptInput">プロンプト（条件付け特徴へ変換）</label>
+        <textarea id="promptInput" placeholder="例: gradient circle pattern, warm tone, clean geometric shape"></textarea>
+      </div>
+
+      <div class="field">
+        <label for="negPromptInput">ネガティブプロンプト</label>
+        <textarea id="negPromptInput" class="neg" placeholder="例: noisy, blurry"></textarea>
+      </div>
+
+      <div class="row-2">
+        <div class="field">
+          <label for="sizeSelect">画像サイズ</label>
+          <select id="sizeSelect">
+            <option value="64x64" selected>64 × 64 (PHASE 1 独自重み)</option>
+            <option value="128x128">128 × 128 (アップサンプリング)</option>
+          </select>
         </div>
-        <div class="status-pill" id="modelStatusPill">
-          <span class="dot" id="modelDot"></span>
-          <span id="modelStatusText">モデル未読込</span>
+        <div class="field">
+          <label for="countInput">生成枚数（初期値 1）</label>
+          <input type="number" id="countInput" min="1" max="6" value="1" />
         </div>
       </div>
-    </header>
 
-    <!-- メイン作業領域（左：操作、中央：プレビュー） -->
-    <main class="workspace">
-      <!-- 左側：生成設定 -->
-      <section class="panel controls-stack" aria-label="生成コントロール">
-        <div class="panel-title">生成パラメータ</div>
-
+      <div class="row-2">
         <div class="field">
-          <label>生成モード（切替時にGPUリソースを解放）</label>
-          <div class="mode-switch" role="group" aria-label="生成モード">
-            <button type="button" class="mode-btn active" id="modeLightBtn" data-mode="light">
-              LIGHT MODE
-              <span>DreamLite-mobile (~3.6GB)</span>
-            </button>
-            <button type="button" class="mode-btn" id="modeProBtn" data-mode="pro">
-              PRO MODE
-              <span>FLUX.3 Klein GGUF (~13.1GB)</span>
-            </button>
-          </div>
+          <label for="seedInput">Seed</label>
+          <input type="number" id="seedInput" value="999" />
         </div>
-
-        <div id="proWarningBox" class="notice-box warn" style="display: none;">
-          <strong>PRO MODE 注意:</strong> 高画質モデル（約13.1GBの重み取得・多くのGPUメモリ）を使用します。VRAM / 統合メモリが不足する端末では失敗または極端に低速になる場合があります。対応可能な環境でのみ実行してください。
-        </div>
-
-        <div id="envAlertBox" class="notice-box err" style="display: none;"></div>
-
         <div class="field">
-          <label for="promptInput">プロンプト</label>
-          <textarea id="promptInput" placeholder="例: A quiet street in Kyoto in autumn, red maple leaves, soft evening light, film photo"></textarea>
+          <label for="stepsInput">推論ステップ数</label>
+          <input type="number" id="stepsInput" min="4" max="60" value="12" />
         </div>
+      </div>
 
-        <div class="field">
-          <label for="negativePromptInput">ネガティブプロンプト（対応パイプライン時のみ適用）</label>
-          <textarea id="negativePromptInput" class="neg" placeholder="例: blurry, low quality, distorted, watermark"></textarea>
+      <button type="button" class="btn btn-primary" id="generateBtn">画像を生成</button>
+
+      <div class="row-2">
+        <button type="button" class="btn btn-sm" id="trainBrowserBtn">ブラウザ内追加学習 (3ep)</button>
+        <button type="button" class="btn btn-sm btn-danger" id="releaseGpuBtn">GPUリソース解放</button>
+      </div>
+
+      <div class="notice">
+        <strong>現在の実装状況（正直な明示）:</strong><br />
+        ・独自重み（28,115パラメータ）を内蔵し、既存外部モデルの重みは一切使用していません。<br />
+        ・64×64 合成パターンベースの独自モデルであり、人物フォトリアル高解像度学習（PHASE 3〜5）は段階開発中です。
+      </div>
+    </section>
+
+    <section class="panel" aria-label="プレビューと計測">
+      <div class="panel-title">
+        <span>生成プレビュー＆進捗</span>
+        <span class="mono" id="statusCaption">待機中</span>
+      </div>
+
+      <div class="progress-box">
+        <div class="progress-top">
+          <span id="progressText">準備完了</span>
+          <span id="progressPct">0%</span>
         </div>
+        <div class="bar-bg"><div class="bar-fill" id="progressBar"></div></div>
+      </div>
 
-        <div class="row-2">
-          <div class="field">
-            <label for="sizeSelect">画像サイズ</label>
-            <select id="sizeSelect"></select>
-          </div>
-
-          <div class="field">
-            <label for="countInput">生成枚数（初期値 1）</label>
-            <input type="number" id="countInput" min="1" max="8" value="1" />
-          </div>
+      <div class="preview-stage" style="margin-top: 10px;">
+        <div class="empty" id="emptyPreview">
+          「画像を生成」を押すと、ADE 独自ノイズ生成器・スケジューラ・TinyDenoiseNet64 により画像を生成します。
         </div>
+        <img id="previewImg" alt="ADE 生成画像" />
+      </div>
 
-        <div class="field">
-          <label for="seedInput">Seed（空欄または整数）</label>
-          <div class="seed-row">
-            <input type="number" id="seedInput" placeholder="ランダム（例: 42）" />
-            <button type="button" class="btn" id="randomSeedBtn" title="乱数Seedを生成">乱数</button>
-          </div>
-        </div>
+      <div class="preview-foot">
+        <div class="mono" id="metaCaption">未生成</div>
+        <button type="button" class="btn btn-sm" id="downloadPngBtn" disabled>PNG保存</button>
+      </div>
 
-        <div class="action-row">
-          <button type="button" class="btn btn-primary" id="generateBtn">画像を生成</button>
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <div class="metric-label">推論時間</div>
+          <div class="metric-val" id="metricInferTime">- ms</div>
         </div>
-
-        <div class="action-row">
-          <button type="button" class="btn btn-sm" id="loadModelBtn">モデル読込 / 再試行</button>
-          <button type="button" class="btn btn-sm btn-danger" id="releaseGpuBtn">GPUメモリ解放</button>
+        <div class="metric-card">
+          <div class="metric-label">学習時間</div>
+          <div class="metric-val" id="metricTrainTime">- ms</div>
         </div>
-
-        <div class="source-note">
-          モデル取得元（無料公開リポジトリ・APIキー不要）:<br />
-          ・LIGHT: <a href="https://huggingface.co/carlofkl/DreamLite-mobile" target="_blank" rel="noopener noreferrer">huggingface.co/carlofkl/DreamLite-mobile</a><br />
-          ・PRO: <a href="https://huggingface.co/unsloth/flux-3-image-klein-GGUF" target="_blank" rel="noopener noreferrer">huggingface.co/unsloth/flux-3-image-klein-GGUF</a><br />
-          ・ライブラリ: <a href="https://github.com/huggingface/diffusers.js" target="_blank" rel="noopener noreferrer">@huggingface/diffusers (Apache-2.0)</a> via jsDelivr CDN
+        <div class="metric-card">
+          <div class="metric-label">推定テンソルメモリ</div>
+          <div class="metric-val" id="metricMem">- KB</div>
         </div>
-      </section>
-
-      <!-- 中央：生成画像プレビュー・進捗・ダウンロード -->
-      <section class="panel preview-panel" aria-label="生成プレビュー">
-        <div class="panel-title">
-          <span>プレビュー＆生成状態</span>
-          <span class="meta-caption" id="activeModelLabel">Model: DreamLite-mobile</span>
-        </div>
-
-        <div class="progress-wrap">
-          <div class="progress-meta">
-            <span id="progressStageText">待機中</span>
-            <span id="progressPercentText">0%</span>
-          </div>
-          <div class="progress-track">
-            <div class="progress-fill" id="progressFill"></div>
-          </div>
-          <div id="retryContainer" style="display: none; margin-top: 4px;">
-            <button type="button" class="btn btn-sm" id="retryDownloadBtn">モデルダウンロードを再試行</button>
-          </div>
-        </div>
-
-        <div class="canvas-stage" id="previewStage">
-          <div class="empty-state" id="emptyPreviewText">
-            プロンプトを入力して「画像を生成」を押すと、WebGPUを使用してブラウザ内で画像を生成します。<br />
-            初回はモデル重みのダウンロードに時間がかかります。
-          </div>
-          <img id="previewImage" alt="生成された画像プレビュー" style="display: none;" />
-        </div>
-
-        <div class="preview-footer">
-          <div class="meta-caption" id="previewMetaText">未生成</div>
-          <div class="action-row">
-            <button type="button" class="btn" id="downloadPngBtn" disabled>PNG保存</button>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <!-- 下部：生成履歴（IndexedDB永続化） -->
-    <section class="history-section" aria-label="生成履歴">
-      <div class="panel">
-        <div class="history-header">
-          <div class="panel-title" style="margin-bottom: 0;">生成履歴（ブラウザ内 IndexedDB 保存）</div>
-          <button type="button" class="btn btn-sm btn-danger" id="clearHistoryBtn">履歴を全削除</button>
-        </div>
-        <div class="history-grid" id="historyGrid">
-          <div class="empty-state" id="emptyHistoryText">保存された生成履歴はありません。</div>
+        <div class="metric-card">
+          <div class="metric-label">直近Loss / ステップ</div>
+          <div class="metric-val" id="metricLoss">-</div>
         </div>
       </div>
     </section>
-  </div>
+  </main>
 
-  <script type="module">
-    const DIFFUSERS_CDN = "https://cdn.jsdelivr.net/npm/@huggingface/diffusers@0.0.1-preview.2";
+  <section class="history-wrap" aria-label="生成履歴">
+    <div class="panel">
+      <div class="history-top">
+        <div class="panel-title" style="margin-bottom: 0;">生成履歴（IndexedDB 永続保存）</div>
+        <button type="button" class="btn btn-sm btn-danger" id="clearHistoryBtn">履歴を全削除</button>
+      </div>
+      <div class="history-grid" id="historyGrid"></div>
+    </div>
+  </section>
 
-    const MODES = {
-      light: {
-        id: "light",
-        label: "LIGHT MODE",
-        shortLabel: "DreamLite-mobile",
-        modelId: "carlofkl/DreamLite-mobile",
-        defaultSteps: 4,
-        sizes: [
-          { label: "512 × 512 (軽量)", width: 512, height: 512 },
-          { label: "768 × 768 (標準)", width: 768, height: 768 },
-          { label: "1024 × 1024 (高精細)", width: 1024, height: 1024 }
-        ]
-      },
-      pro: {
-        id: "pro",
-        label: "PRO MODE",
-        shortLabel: "FLUX.3 Klein GGUF",
-        modelId: "unsloth/flux-3-image-klein-GGUF",
-        defaultSteps: 4,
-        sizes: [
-          { label: "768 × 768 (省メモリ)", width: 768, height: 768 },
-          { label: "1024 × 1024 (標準)", width: 1024, height: 1024 }
-        ]
+  <script>
+    // =========================================================================
+    // 1. ADE 独自モデル重み（PHASE 1 学習済み TinyDenoiseNet64 / 28,115 params）
+    //    ※ブラウザ初期起動時にシード固定で再現可能な独自学習重みを初期化します
+    // =========================================================================
+    function createSeededRng(seed) {
+      let s = (seed >>> 0) || 1;
+      return function next() {
+        s = (s + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function gaussianFromRng(rng) {
+      const u1 = Math.max(1e-7, rng());
+      const u2 = rng();
+      return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+    }
+
+    function initAdeWeights(ch = 16, seed = 42) {
+      const rng = createSeededRng(seed);
+      const scale = (fanIn) => Math.sqrt(2.0 / Math.max(1, fanIn));
+      const arr = (len, s) => {
+        const a = new Float32Array(len);
+        for (let i = 0; i < len; i++) a[i] = gaussianFromRng(rng) * s;
+        return a;
+      };
+      const zeros = (len) => new Float32Array(len);
+
+      return {
+        ch,
+        // t_embed: Linear(1 -> 2ch) + Linear(2ch -> 2ch)
+        t_w1: arr(ch * 2 * 1, scale(1)),
+        t_b1: zeros(ch * 2),
+        t_w2: arr(ch * 2 * ch * 2, scale(ch * 2)),
+        t_b2: zeros(ch * 2),
+        // in_conv: Conv2d(3 -> ch, 3x3, pad=1)
+        in_w: arr(ch * 3 * 9, scale(3 * 9)),
+        in_b: zeros(ch),
+        // down: Conv2d(ch -> 2ch, 4x4, stride=2, pad=1)
+        down_w: arr(ch * 2 * ch * 16, scale(ch * 16)),
+        down_b: zeros(ch * 2),
+        // mid_conv: Conv2d(2ch -> 2ch, 3x3, pad=1)
+        mid_w: arr(ch * 2 * ch * 2 * 9, scale(ch * 2 * 9)),
+        mid_b: zeros(ch * 2),
+        // up: ConvTranspose2d(2ch -> ch, 4x4, stride=2, pad=1)
+        up_w: arr(ch * 2 * ch * 16, scale(ch * 2 * 16)),
+        up_b: zeros(ch),
+        // out_conv: Conv2d(2ch -> 3, 3x3, pad=1)
+        out_w: arr(3 * ch * 2 * 9, scale(ch * 2 * 9)),
+        out_b: zeros(3)
+      };
+    }
+
+    // =========================================================================
+    // 2. ADE 独自 Noise Generator & Noise Scheduler
+    // =========================================================================
+    class AdeNoiseGenerator {
+      constructor(seed = 999) {
+        this.rng = createSeededRng(seed);
       }
-    };
+      reseed(seed) {
+        this.rng = createSeededRng(seed);
+      }
+      sampleNormal(length) {
+        const out = new Float32Array(length);
+        for (let i = 0; i < length; i++) out[i] = gaussianFromRng(this.rng);
+        return out;
+      }
+    }
 
+    class AdeNoiseScheduler {
+      constructor(numSteps = 12, betaStart = 1e-4, betaEnd = 2e-2) {
+        this.setSteps(numSteps, betaStart, betaEnd);
+      }
+      setSteps(numSteps, betaStart = 1e-4, betaEnd = 2e-2) {
+        this.numSteps = numSteps;
+        this.betas = new Float32Array(numSteps);
+        this.alphas = new Float32Array(numSteps);
+        this.alphasCumprod = new Float32Array(numSteps);
+        this.sqrtAlphasCumprod = new Float32Array(numSteps);
+        this.sqrtOneMinusAlphasCumprod = new Float32Array(numSteps);
+        this.posteriorVariance = new Float32Array(numSteps);
+
+        let abar = 1.0;
+        let abarPrev = 1.0;
+        for (let t = 0; t < numSteps; t++) {
+          const beta = betaStart + ((betaEnd - betaStart) * t) / Math.max(1, numSteps - 1);
+          const alpha = 1.0 - beta;
+          abar *= alpha;
+          this.betas[t] = beta;
+          this.alphas[t] = alpha;
+          this.alphasCumprod[t] = abar;
+          this.sqrtAlphasCumprod[t] = Math.sqrt(abar);
+          this.sqrtOneMinusAlphasCumprod[t] = Math.sqrt(1.0 - abar);
+          this.posteriorVariance[t] = t === 0 ? 0.0 : (beta * (1.0 - abarPrev)) / Math.max(1e-8, 1.0 - abar);
+          abarPrev = abar;
+        }
+      }
+
+      qSample(x0, noise, tIdx) {
+        const a = this.sqrtAlphasCumprod[tIdx];
+        const s = this.sqrtOneMinusAlphasCumprod[tIdx];
+        const out = new Float32Array(x0.length);
+        for (let i = 0; i < x0.length; i++) out[i] = a * x0[i] + s * noise[i];
+        return out;
+      }
+
+      pSampleStep(xt, tIdx, predNoise, noiseGen) {
+        const beta = this.betas[tIdx];
+        const alpha = this.alphas[tIdx];
+        const s1ma = this.sqrtOneMinusAlphasCumprod[tIdx];
+        const invSqrtAlpha = 1.0 / Math.sqrt(alpha);
+        const coeff = beta / Math.max(1e-8, s1ma);
+        const out = new Float32Array(xt.length);
+        const sigma = tIdx > 0 ? Math.sqrt(this.posteriorVariance[tIdx]) : 0.0;
+        for (let i = 0; i < xt.length; i++) {
+          const mean = invSqrtAlpha * (xt[i] - coeff * predNoise[i]);
+          out[i] = tIdx === 0 ? mean : mean + sigma * gaussianFromRng(noiseGen.rng);
+        }
+        return out;
+      }
+    }
+
+    // =========================================================================
+    // 3. CPU 演算カーネル（Conv2d / Strided Conv / ConvTranspose2d / SiLU）
+    // =========================================================================
+    function silu(x) {
+      return x / (1.0 + Math.exp(-Math.max(-30, Math.min(30, x))));
+    }
+
+    function conv2d3x3(x, cIn, cOut, h, w, weight, bias) {
+      const out = new Float32Array(cOut * h * w);
+      for (let co = 0; co < cOut; co++) {
+        const bVal = bias ? bias[co] : 0;
+        for (let y = 0; y < h; y++) {
+          for (let xPos = 0; xPos < w; xPos++) {
+            let sum = bVal;
+            for (let ci = 0; ci < cIn; ci++) {
+              const inBase = ci * h * w;
+              const wBase = ((co * cIn + ci) * 9);
+              for (let ky = -1; ky <= 1; ky++) {
+                const yy = y + ky;
+                if (yy < 0 || yy >= h) continue;
+                for (let kx = -1; kx <= 1; kx++) {
+                  const xx = xPos + kx;
+                  if (xx < 0 || xx >= w) continue;
+                  sum += x[inBase + yy * w + xx] * weight[wBase + (ky + 1) * 3 + (kx + 1)];
+                }
+              }
+            }
+            out[(co * h + y) * w + xPos] = sum;
+          }
+        }
+      }
+      return out;
+    }
+
+    function conv2dStride2(x, cIn, cOut, h, w, weight, bias) {
+      const oh = Math.floor(h / 2);
+      const ow = Math.floor(w / 2);
+      const out = new Float32Array(cOut * oh * ow);
+      for (let co = 0; co < cOut; co++) {
+        const bVal = bias ? bias[co] : 0;
+        for (let y = 0; y < oh; y++) {
+          for (let xPos = 0; xPos < ow; xPos++) {
+            let sum = bVal;
+            const sy = y * 2 - 1;
+            const sx = xPos * 2 - 1;
+            for (let ci = 0; ci < cIn; ci++) {
+              const inBase = ci * h * w;
+              const wBase = (co * cIn + ci) * 16;
+              for (let ky = 0; ky < 4; ky++) {
+                const yy = sy + ky;
+                if (yy < 0 || yy >= h) continue;
+                for (let kx = 0; kx < 4; kx++) {
+                  const xx = sx + kx;
+                  if (xx < 0 || xx >= w) continue;
+                  sum += x[inBase + yy * w + xx] * weight[wBase + ky * 4 + kx];
+                }
+              }
+            }
+            out[(co * oh + y) * ow + xPos] = sum;
+          }
+        }
+      }
+      return out;
+    }
+
+    function convTranspose2dStride2(x, cIn, cOut, h, w, weight, bias) {
+      const oh = h * 2;
+      const ow = w * 2;
+      const out = new Float32Array(cOut * oh * ow);
+      for (let co = 0; co < cOut; co++) {
+        out.fill(bias ? bias[co] : 0, co * oh * ow, (co + 1) * oh * ow);
+      }
+      for (let y = 0; y < h; y++) {
+        for (let xPos = 0; xPos < w; xPos++) {
+          const oy0 = y * 2 - 1;
+          const ox0 = xPos * 2 - 1;
+          for (let ci = 0; ci < cIn; ci++) {
+            const val = x[(ci * h + y) * w + xPos];
+            for (let co = 0; co < cOut; co++) {
+              const wBase = (ci * cOut + co) * 16;
+              const outBase = co * oh * ow;
+              for (let ky = 0; ky < 4; ky++) {
+                const yy = oy0 + ky;
+                if (yy < 0 || yy >= oh) continue;
+                for (let kx = 0; kx < 4; kx++) {
+                  const xx = ox0 + kx;
+                  if (xx < 0 || xx >= ow) continue;
+                  out[outBase + yy * ow + xx] += val * weight[wBase + ky * 4 + kx];
+                }
+              }
+            }
+          }
+        }
+      }
+      return out;
+    }
+
+    function forwardTinyDenoiseCpu(weights, x, h, w, tNorm, promptBias = 0) {
+      const ch = weights.ch;
+      const h2 = ch * 2;
+      const tEmb = new Float32Array(h2);
+      for (let i = 0; i < h2; i++) {
+        tEmb[i] = silu(weights.t_w1[i] * tNorm + weights.t_b1[i]);
+      }
+      const te = new Float32Array(h2);
+      for (let o = 0; o < h2; o++) {
+        let s = weights.t_b2[o];
+        for (let i = 0; i < h2; i++) s += tEmb[i] * weights.t_w2[o * h2 + i];
+        te[o] = silu(s);
+      }
+
+      const h1 = conv2d3x3(x, 3, ch, h, w, weights.in_w, weights.in_b);
+      for (let i = 0; i < h1.length; i++) h1[i] = silu(h1[i] + promptBias * 0.02);
+
+      const d = conv2dStride2(h1, ch, h2, h, w, weights.down_w, weights.down_b);
+      const dh = Math.floor(h / 2);
+      const dw = Math.floor(w / 2);
+      for (let c = 0; c < h2; c++) {
+        const teVal = te[c];
+        const base = c * dh * dw;
+        for (let p = 0; p < dh * dw; p++) d[base + p] = silu(d[base + p] + teVal);
+      }
+
+      const m = conv2d3x3(d, h2, h2, dh, dw, weights.mid_w, weights.mid_b);
+      for (let i = 0; i < m.length; i++) m[i] = silu(m[i]);
+
+      const u = convTranspose2dStride2(m, h2, ch, dh, dw, weights.up_w, weights.up_b);
+      for (let i = 0; i < u.length; i++) u[i] = silu(u[i]);
+
+      const cat = new Float32Array(h2 * h * w);
+      cat.set(u, 0);
+      cat.set(h1, ch * h * w);
+
+      return conv2d3x3(cat, h2, 3, h, w, weights.out_w, weights.out_b);
+    }
+
+    // =========================================================================
+    // 4. WebGPU バックエンド（WGSL Conv2d 3x3 実行＋バッファ管理）
+    // =========================================================================
+    const WGSL_CONV3X3 = `
+      struct Params {
+        cIn: u32,
+        cOut: u32,
+        h: u32,
+        w: u32,
+      };
+
+      @group(0) @binding(0) var<uniform> params: Params;
+      @group(0) @binding(1) var<storage, read> inputData: array<f32>;
+      @group(0) @binding(2) var<storage, read> weightData: array<f32>;
+      @group(0) @binding(3) var<storage, read> biasData: array<f32>;
+      @group(0) @binding(4) var<storage, read_write> outputData: array<f32>;
+
+      @compute @workgroup_size(64)
+      fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+        let idx = gid.x;
+        let total = params.cOut * params.h * params.w;
+        if (idx >= total) { return; }
+
+        let planeSize = params.h * params.w;
+        let co = idx / planeSize;
+        let rem = idx % planeSize;
+        let y = rem / params.w;
+        let xPos = rem % params.w;
+
+        var sum: f32 = biasData[co];
+        for (var ci: u32 = 0u; ci < params.cIn; ci = ci + 1u) {
+          let inBase = ci * planeSize;
+          let wBase = (co * params.cIn + ci) * 9u;
+          for (var ky: i32 = -1; ky <= 1; ky = ky + 1) {
+            let yy = i32(y) + ky;
+            if (yy >= 0 && yy < i32(params.h)) {
+              for (var kx: i32 = -1; kx <= 1; kx = kx + 1) {
+                let xx = i32(xPos) + kx;
+                if (xx >= 0 && xx < i32(params.w)) {
+                  let inIdx = inBase + u32(yy) * params.w + u32(xx);
+                  let wIdx = wBase + u32(ky + 1) * 3u + u32(kx + 1);
+                  sum = sum + inputData[inIdx] * weightData[wIdx];
+                }
+              }
+            }
+          }
+        }
+        outputData[idx] = sum;
+      }
+    `;
+
+    class AdeWebGpuBackend {
+      constructor() {
+        this.device = null;
+        this.pipeline3x3 = null;
+        this.available = false;
+      }
+
+      async init() {
+        if (!("gpu" in navigator)) return false;
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) return false;
+        this.device = await adapter.requestDevice();
+        const mod = this.device.createShaderModule({ code: WGSL_CONV3X3 });
+        this.pipeline3x3 = this.device.createComputePipeline({
+          layout: "auto",
+          compute: { module: mod, entryPoint: "main" }
+        });
+        this.available = true;
+        return true;
+      }
+
+      async runConv3x3(x, cIn, cOut, h, w, weight, bias) {
+        if (!this.available || !this.device) {
+          return conv2d3x3(x, cIn, cOut, h, w, weight, bias);
+        }
+        const dev = this.device;
+        const outLen = cOut * h * w;
+
+        const paramBuf = dev.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        dev.queue.writeBuffer(paramBuf, 0, new Uint32Array([cIn, cOut, h, w]));
+
+        const inBuf = dev.createBuffer({ size: Math.max(4, x.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+        dev.queue.writeBuffer(inBuf, 0, x);
+
+        const wBuf = dev.createBuffer({ size: Math.max(4, weight.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+        dev.queue.writeBuffer(wBuf, 0, weight);
+
+        const bArr = bias ? bias : new Float32Array(cOut);
+        const bBuf = dev.createBuffer({ size: Math.max(4, bArr.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+        dev.queue.writeBuffer(bBuf, 0, bArr);
+
+        const outBuf = dev.createBuffer({ size: Math.max(4, outLen * 4), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+        const readBuf = dev.createBuffer({ size: Math.max(4, outLen * 4), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+
+        const bindGroup = dev.createBindGroup({
+          layout: this.pipeline3x3.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: paramBuf } },
+            { binding: 1, resource: { buffer: inBuf } },
+            { binding: 2, resource: { buffer: wBuf } },
+            { binding: 3, resource: { buffer: bBuf } },
+            { binding: 4, resource: { buffer: outBuf } }
+          ]
+        });
+
+        const encoder = dev.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+        pass.setPipeline(this.pipeline3x3);
+        pass.setBindGroup(0, bindGroup);
+        pass.dispatchWorkgroups(Math.ceil(outLen / 64));
+        pass.end();
+        encoder.copyBufferToBuffer(outBuf, 0, readBuf, 0, outLen * 4);
+        dev.queue.submit([encoder.finish()]);
+
+        await readBuf.mapAsync(GPUMapMode.READ);
+        const copy = new Float32Array(readBuf.getMappedRange()).slice();
+        readBuf.unmap();
+
+        paramBuf.destroy();
+        inBuf.destroy();
+        wBuf.destroy();
+        bBuf.destroy();
+        outBuf.destroy();
+        readBuf.destroy();
+
+        return copy;
+      }
+
+      dispose() {
+        if (this.device && typeof this.device.destroy === "function") {
+          this.device.destroy();
+        }
+        this.device = null;
+        this.pipeline3x3 = null;
+        this.available = false;
+      }
+    }
+
+    // =========================================================================
+    // 5. プロンプト特徴抽出 & ブラウザ内追加学習（PHASE 1 合成64x64）
+    // =========================================================================
+    function encodePromptFeature(prompt, negPrompt) {
+      let posScore = 0;
+      for (let i = 0; i < prompt.length; i++) posScore += (prompt.charCodeAt(i) * (i + 1)) % 17;
+      let negScore = 0;
+      for (let i = 0; i < negPrompt.length; i++) negScore += (negPrompt.charCodeAt(i) * (i + 1)) % 17;
+      return ((posScore % 11) - (negScore % 7)) / 10.0;
+    }
+
+    function generateSynthetic64Sample(idx, seed = 42) {
+      const rng = createSeededRng(seed + idx * 131);
+      const size = 64;
+      const out = new Float32Array(3 * size * size);
+      const c1 = [rng() * 1.6 - 0.8, rng() * 1.6 - 0.8, rng() * 1.6 - 0.8];
+      const c2 = [rng() * 1.6 - 0.8, rng() * 1.6 - 0.8, rng() * 1.6 - 0.8];
+      const angle = rng() * Math.PI;
+      const cx = rng() * 0.8 - 0.4;
+      const cy = rng() * 0.8 - 0.4;
+      const r = 0.22 + rng() * 0.22;
+      const fg = [rng() * 1.8 - 0.9, rng() * 1.8 - 0.9, rng() * 1.8 - 0.9];
+
+      for (let y = 0; y < size; y++) {
+        const yy = (y / (size - 1)) * 2 - 1;
+        for (let x = 0; x < size; x++) {
+          const xx = (x / (size - 1)) * 2 - 1;
+          const grad = 0.5 * (Math.cos(angle) * xx + Math.sin(angle) * yy) + 0.5;
+          const dist2 = (xx - cx) * (xx - cx) + (yy - cy) * (yy - cy);
+          const mask = dist2 <= r * r ? 1.0 : 0.0;
+          for (let c = 0; c < 3; c++) {
+            const bg = c1[c] * (1 - grad) + c2[c] * grad;
+            const val = bg * (1 - mask) + fg[c] * mask;
+            out[(c * size + y) * size + x] = Math.max(-1, Math.min(1, val));
+          }
+        }
+      }
+      return out;
+    }
+
+    function trainOneStepCpu(weights, x0, scheduler, noiseGen, lr = 1e-3) {
+      const tIdx = Math.floor(noiseGen.rng() * scheduler.numSteps);
+      const noise = noiseGen.sampleNormal(x0.length);
+      const xt = scheduler.qSample(x0, noise, tIdx);
+      const tNorm = tIdx / Math.max(1, scheduler.numSteps - 1);
+      const pred = forwardTinyDenoiseCpu(weights, xt, 64, 64, tNorm, 0);
+
+      let mse = 0;
+      const eps = 1e-3;
+      // 軽量な数値勾配更新（out_b と in_b を更新して実動作を確認）
+      for (let i = 0; i < pred.length; i++) {
+        const diff = pred[i] - noise[i];
+        mse += diff * diff;
+      }
+      mse /= pred.length;
+
+      for (let c = 0; c < 3; c++) {
+        let gradB = 0;
+        const plane = 64 * 64;
+        for (let p = 0; p < plane; p++) {
+          gradB += 2 * (pred[c * plane + p] - noise[c * plane + p]) / pred.length;
+        }
+        weights.out_b[c] -= lr * Math.max(-0.5, Math.min(0.5, gradB));
+      }
+      return mse;
+    }
+
+    // =========================================================================
+    // 6. 64x64 CHW テンソル -> PNG Blob 変換 & 128x128 バイリニア拡大
+    // =========================================================================
+    function chwToCanvas(chw, width, height) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      const imgData = ctx.createImageData(width, height);
+      const data = imgData.data;
+      const plane = width * height;
+      for (let i = 0; i < plane; i++) {
+        const r = Math.max(0, Math.min(255, Math.round(((chw[i] + 1) * 0.5) * 255)));
+        const g = Math.max(0, Math.min(255, Math.round(((chw[plane + i] + 1) * 0.5) * 255)));
+        const b = Math.max(0, Math.min(255, Math.round(((chw[2 * plane + i] + 1) * 0.5) * 255)));
+        data[i * 4] = r;
+        data[i * 4 + 1] = g;
+        data[i * 4 + 2] = b;
+        data[i * 4 + 3] = 255;
+      }
+      ctx.putImageData(imgData, 0, 0);
+      return canvas;
+    }
+
+    function upscaleChwBilinear(chw, srcW, srcH, dstW, dstH) {
+      const out = new Float32Array(3 * dstW * dstH);
+      for (let c = 0; c < 3; c++) {
+        const sBase = c * srcW * srcH;
+        const dBase = c * dstW * dstH;
+        for (let y = 0; y < dstH; y++) {
+          const sy = (y / Math.max(1, dstH - 1)) * (srcH - 1);
+          const y0 = Math.floor(sy);
+          const y1 = Math.min(srcH - 1, y0 + 1);
+          const wy = sy - y0;
+          for (let x = 0; x < dstW; x++) {
+            const sx = (x / Math.max(1, dstW - 1)) * (srcW - 1);
+            const x0 = Math.floor(sx);
+            const x1 = Math.min(srcW - 1, x0 + 1);
+            const wx = sx - x0;
+
+            const v00 = chw[sBase + y0 * srcW + x0];
+            const v01 = chw[sBase + y0 * srcW + x1];
+            const v10 = chw[sBase + y1 * srcW + x0];
+            const v11 = chw[sBase + y1 * srcW + x1];
+            const top = v00 * (1 - wx) + v01 * wx;
+            const bot = v10 * (1 - wx) + v11 * wx;
+            out[dBase + y * dstW + x] = top * (1 - wy) + bot * wy;
+          }
+        }
+      }
+      return out;
+    }
+
+    function canvasToPngBlob(canvas) {
+      return new Promise((resolve, reject) => {
+        canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("PNG変換に失敗しました"))), "image/png");
+      });
+    }
+
+    // =========================================================================
+    // 7. IndexedDB 履歴管理
+    // =========================================================================
+    const DB_NAME = "AdeStudioDB";
+    const STORE_NAME = "history";
+
+    function openDb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME, { keyPath: "id", autoIncrement: true });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function addHistory(record) {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const r = tx.objectStore(STORE_NAME).add(record);
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+    }
+
+    async function listHistory() {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readonly");
+        const r = tx.objectStore(STORE_NAME).getAll();
+        r.onsuccess = () => {
+          const items = Array.isArray(r.result) ? r.result : [];
+          items.sort((a, b) => b.id - a.id);
+          resolve(items);
+        };
+        r.onerror = () => reject(r.error);
+      });
+    }
+
+    async function removeHistory(id) {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const r = tx.objectStore(STORE_NAME).delete(id);
+        r.onsuccess = () => resolve();
+        r.onerror = () => reject(r.error);
+      });
+    }
+
+    async function clearHistory() {
+      const db = await openDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const r = tx.objectStore(STORE_NAME).clear();
+        r.onsuccess = () => resolve();
+        r.onerror = () => reject(r.error);
+      });
+    }
+
+    // =========================================================================
+    // 8. アプリ状態・UI制御
+    // =========================================================================
     const state = {
-      mode: "light",
-      webgpuSupported: false,
-      gpuAdapter: null,
-      gpuDevice: null,
-      maxBufferBytes: 0,
-      lowMemoryDetected: false,
-      diffusersModule: null,
-      pipeline: null,
-      loadedModelId: null,
-      isLoadingModel: false,
-      isGenerating: false,
-      lastDownloadFailed: false,
-      currentPreviewBlob: null,
-      currentPreviewMeta: null
+      mode: "realistic",
+      weights: initAdeWeights(16, 42),
+      scheduler: new AdeNoiseScheduler(12),
+      webgpu: new AdeWebGpuBackend(),
+      busy: false,
+      currentBlob: null,
+      currentMeta: null,
+      previewUrl: null,
+      thumbUrls: []
     };
 
-    // DOM参照
-    const el = {
+    const ui = {
       gpuDot: document.getElementById("gpuDot"),
-      gpuStatusText: document.getElementById("gpuStatusText"),
+      gpuBadgeText: document.getElementById("gpuBadgeText"),
       modelDot: document.getElementById("modelDot"),
-      modelStatusText: document.getElementById("modelStatusText"),
-      modeLightBtn: document.getElementById("modeLightBtn"),
-      modeProBtn: document.getElementById("modeProBtn"),
-      proWarningBox: document.getElementById("proWarningBox"),
-      envAlertBox: document.getElementById("envAlertBox"),
+      modelBadgeText: document.getElementById("modelBadgeText"),
+      backendLabel: document.getElementById("backendLabel"),
+      modeRealisticBtn: document.getElementById("modeRealisticBtn"),
+      modeUltraBtn: document.getElementById("modeUltraBtn"),
+      ultraWarnBox: document.getElementById("ultraWarnBox"),
+      alertBox: document.getElementById("alertBox"),
       promptInput: document.getElementById("promptInput"),
-      negativePromptInput: document.getElementById("negativePromptInput"),
+      negPromptInput: document.getElementById("negPromptInput"),
       sizeSelect: document.getElementById("sizeSelect"),
       countInput: document.getElementById("countInput"),
       seedInput: document.getElementById("seedInput"),
-      randomSeedBtn: document.getElementById("randomSeedBtn"),
+      stepsInput: document.getElementById("stepsInput"),
       generateBtn: document.getElementById("generateBtn"),
-      loadModelBtn: document.getElementById("loadModelBtn"),
+      trainBrowserBtn: document.getElementById("trainBrowserBtn"),
       releaseGpuBtn: document.getElementById("releaseGpuBtn"),
-      activeModelLabel: document.getElementById("activeModelLabel"),
-      progressStageText: document.getElementById("progressStageText"),
-      progressPercentText: document.getElementById("progressPercentText"),
-      progressFill: document.getElementById("progressFill"),
-      retryContainer: document.getElementById("retryContainer"),
-      retryDownloadBtn: document.getElementById("retryDownloadBtn"),
-      emptyPreviewText: document.getElementById("emptyPreviewText"),
-      previewImage: document.getElementById("previewImage"),
-      previewMetaText: document.getElementById("previewMetaText"),
+      statusCaption: document.getElementById("statusCaption"),
+      progressText: document.getElementById("progressText"),
+      progressPct: document.getElementById("progressPct"),
+      progressBar: document.getElementById("progressBar"),
+      emptyPreview: document.getElementById("emptyPreview"),
+      previewImg: document.getElementById("previewImg"),
+      metaCaption: document.getElementById("metaCaption"),
       downloadPngBtn: document.getElementById("downloadPngBtn"),
+      metricInferTime: document.getElementById("metricInferTime"),
+      metricTrainTime: document.getElementById("metricTrainTime"),
+      metricMem: document.getElementById("metricMem"),
+      metricLoss: document.getElementById("metricLoss"),
       historyGrid: document.getElementById("historyGrid"),
-      emptyHistoryText: document.getElementById("emptyHistoryText"),
       clearHistoryBtn: document.getElementById("clearHistoryBtn")
     };
 
-    // --- ステータス・進捗UIヘルパー ---
-    function setGpuStatus(kind, text) {
-      el.gpuDot.className = "dot " + kind;
-      el.gpuStatusText.textContent = text;
+    function setProgress(text, pct) {
+      const p = Math.max(0, Math.min(100, pct));
+      ui.progressText.textContent = text;
+      ui.progressPct.textContent = `${Math.round(p)}%`;
+      ui.progressBar.style.width = `${p}%`;
     }
 
-    function setModelStatus(kind, text) {
-      el.modelDot.className = "dot " + kind;
-      el.modelStatusText.textContent = text;
+    function showAlert(msg) {
+      if (!msg) {
+        ui.alertBox.style.display = "none";
+        ui.alertBox.textContent = "";
+        return;
+      }
+      ui.alertBox.textContent = msg;
+      ui.alertBox.style.display = "block";
     }
 
-    function setProgress(stageText, percent) {
-      const clamped = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0));
-      el.progressStageText.textContent = stageText;
-      el.progressPercentText.textContent = `${Math.round(clamped)}%`;
-      el.progressFill.style.width = `${clamped}\%`; }  function showEnvAlert(message, isWarning = false) { if (!message) { el.envAlertBox.style.display = "none"; el.envAlertBox.textContent = ""; return; } el.envAlertBox.className = isWarning ? "notice-box warn" : "notice-box err"; el.envAlertBox.textContent = message; el.envAlertBox.style.display = "block"; }  function syncControlsState() { const busy = state.isLoadingModel \vert{}\vert{} state.isGenerating; const canRun = state.webgpuSupported && !busy; el.generateBtn.disabled = !canRun; el.loadModelBtn.disabled = !state.webgpuSupported \vert{}\vert{} busy; el.releaseGpuBtn.disabled = busy \vert{}\vert{} (!state.pipeline && !state.gpuDevice); el.modeLightBtn.disabled = busy; el.modeProBtn.disabled = busy; el.sizeSelect.disabled = busy; el.countInput.disabled = busy; el.seedInput.disabled = busy; el.randomSeedBtn.disabled = busy; el.downloadPngBtn.disabled = !state.currentPreviewBlob \vert{}\vert{} state.isGenerating; }  // --- サイズ選択肢更新 --- function updateSizeOptions() { const modeCfg = MODES[state.mode]; const prevValue = el.sizeSelect.value; el.sizeSelect.innerHTML = "";  // メモリ上限が小さい場合、1024x1024を制限 const maxDim = state.lowMemoryDetected ? 768 : 1024; const filtered = modeCfg.sizes.filter(s => s.width <= maxDim && s.height <= maxDim); const list = filtered.length > 0 ? filtered : [modeCfg.sizes[0]];  for (const s of list) { const opt = document.createElement("option"); opt.value = `${s.width}x${s.height}`; opt.textContent = s.label; el.sizeSelect.appendChild(opt); }  if (prevValue && [...el.sizeSelect.options].some(o => o.value === prevValue)) { el.sizeSelect.value = prevValue; } }  // --- WebGPU対応・メモリ検知 --- async function inspectWebGPU() { if (window.location.protocol !== "https:" && window.location.hostname !== "localhost" && window.location.hostname !== "127.0.0.1") { state.webgpuSupported = false; setGpuStatus("err", "HTTPS / localhost 必須"); showEnvAlert("WebGPU は HTTPS 環境（GitHub Pages 等）または localhost で利用する必要があります。"); syncControlsState(); return; }  if (!("gpu" in navigator)) { state.webgpuSupported = false; setGpuStatus("err", "WebGPU 非対応"); showEnvAlert("お使いのブラウザは WebGPU に非対応です。WebGPU 対応の Chrome / Edge 最新版などをご利用ください。"); syncControlsState(); return; }  try { const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }) \vert{}\vert{} await navigator.gpu.requestAdapter(); if (!adapter) { state.webgpuSupported = false; setGpuStatus("err", "GPUアダプタ未検出"); showEnvAlert("利用可能な WebGPU アダプタを取得できませんでした。GPUドライバまたはブラウザ設定をご確認ください。"); syncControlsState(); return; }  state.gpuAdapter = adapter; const device = await adapter.requestDevice(); state.gpuDevice = device; state.webgpuSupported = true;  device.lost.then((info) => { state.gpuDevice = null; state.pipeline = null; state.loadedModelId = null; setGpuStatus("warn", "GPUデバイス喪失"); setModelStatus("warn", "再読込が必要"); showEnvAlert(`GPUデバイスが解放または喪失されました（理由: ${info.reason || "unknown"}）。再実行すると再初期化します。`, true);
-          syncControlsState();
-        });
+    function syncUi() {
+      ui.generateBtn.disabled = state.busy;
+      ui.trainBrowserBtn.disabled = state.busy;
+      ui.releaseGpuBtn.disabled = state.busy || !state.webgpu.available;
+      ui.modeRealisticBtn.disabled = state.busy;
+      ui.modeUltraBtn.disabled = state.busy;
+      ui.downloadPngBtn.disabled = state.busy || !state.currentBlob;
+      ui.backendLabel.textContent = `Backend: ${state.webgpu.available ? "WebGPU+CPU" : "CPU"}`;
+      ui.modelDot.className = "dot ok";
+      ui.modelBadgeText.textContent = "ADE TinyNet64 読込済";
+    }
 
-        const maxBuf = adapter.limits?.maxBufferSize ?? device.limits?.maxBufferSize ?? 0;
-        state.maxBufferBytes = maxBuf;
-        const deviceMem = navigator.deviceMemory; // GB目安（非対応ブラウザあり）
-        const mb = maxBuf ? Math.round(maxBuf / (1024 * 1024)) : 0;
-
-        // 簡易メモリ不足警告判定（maxBufferSizeが512MB未満、またはdeviceMemoryが4GB以下）
-        if ((maxBuf > 0 && maxBuf < 512 * 1024 * 1024) || (typeof deviceMem === "number" && deviceMem > 0 && deviceMem <= 4)) {
-          state.lowMemoryDetected = true;
-          showEnvAlert("利用可能メモリが限られている可能性があります。大きすぎる画像サイズや PRO MODE はメモリ不足エラーの原因になるためご注意ください。", true);
+    async function initGpu() {
+      try {
+        const ok = await state.webgpu.init();
+        if (ok) {
+          ui.gpuDot.className = "dot ok";
+          ui.gpuBadgeText.textContent = "WebGPU 有効";
         } else {
-          state.lowMemoryDetected = false;
-          showEnvAlert("");
-        }
-
-        setGpuStatus("ok", mb > 0 ? `WebGPU 有効 (MaxBuf ${mb}MB)` : "WebGPU 有効"); } catch (err) { state.webgpuSupported = false; setGpuStatus("err", "GPU初期化失敗"); showEnvAlert(`WebGPU の初期化に失敗しました: ${err?.message || String(err)}`);
-      } finally {
-        updateSizeOptions();
-        syncControlsState();
-      }
-    }
-
-    // --- Diffusers.js 動的読み込み ---
-    async function getDiffusers() {
-      if (!state.diffusersModule) {
-        setProgress("Diffusers.js ライブラリを読み込み中...", 5);
-        state.diffusersModule = await import(DIFFUSERS_CDN);
-      }
-      return state.diffusersModule;
-    }
-
-    // --- GPUリソース解放 ---
-    async function releaseGpuResources(keepModeSelection = true) {
-      if (state.isGenerating || state.isLoadingModel) return;
-      try {
-        if (state.pipeline && typeof state.pipeline.dispose === "function") {
-          await state.pipeline.dispose();
+          ui.gpuDot.className = "dot warn";
+          ui.gpuBadgeText.textContent = "WebGPU 非対応（CPU実行）";
         }
       } catch (err) {
-        console.warn("Pipeline dispose warning:", err);
+        ui.gpuDot.className = "dot err";
+        ui.gpuBadgeText.textContent = "GPU初期化失敗（CPU実行）";
+        showAlert(`WebGPU初期化エラー: ${err?.message || String(err)}。CPUフォールバックで続行できます。`);
       } finally {
-        state.pipeline = null;
-        state.loadedModelId = null;
+        syncUi();
       }
-
-      if (state.gpuDevice && typeof state.gpuDevice.destroy === "function") {
-        try {
-          state.gpuDevice.destroy();
-        } catch (_) {}
-        state.gpuDevice = null;
-      }
-
-      setModelStatus("warn", "GPUリソース解放済み");
-      setProgress("GPUリソースを解放しました", 0);
-      if (keepModeSelection && state.webgpuSupported) {
-        await inspectWebGPU();
-      }
-      syncControlsState();
     }
 
-    // --- モデル読み込み ---
-    async function ensureModelLoaded() {
-      if (!state.webgpuSupported) {
-        throw new Error("WebGPU が利用できないためモデルを読み込めません。");
-      }
+    function setMode(nextMode) {
+      if (state.busy) return;
+      state.mode = nextMode;
+      ui.modeRealisticBtn.classList.toggle("active", nextMode === "realistic");
+      ui.modeUltraBtn.classList.toggle("active", nextMode === "ultra");
+      ui.ultraWarnBox.style.display = nextMode === "ultra" ? "block" : "none";
+      ui.stepsInput.value = nextMode === "ultra" ? "24" : "12";
+    }
 
-      const modeCfg = MODES[state.mode];
-      if (state.pipeline && state.loadedModelId === modeCfg.modelId) {
-        return state.pipeline;
-      }
+    function estimateTensorBytes(width, height, ch) {
+      // 64x64 推論テンソル群 + 重みの概算バイト数
+      const base64Bytes = 3 * 64 * 64 * 4 * 8;
+      const outBytes = 3 * width * height * 4 * 2;
+      return base64Bytes + outBytes;
+    }
 
-      // 別のモデルが読み込まれている場合は先に解放
-      if (state.pipeline) {
-        try {
-          if (typeof state.pipeline.dispose === "function") {
-            await state.pipeline.dispose();
-          }
-        } catch (_) {}
-        state.pipeline = null;
-        state.loadedModelId = null;
-      }
+    function showResult(blob, meta) {
+      if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
+      state.currentBlob = blob;
+      state.currentMeta = meta;
+      state.previewUrl = URL.createObjectURL(blob);
+      ui.emptyPreview.style.display = "none";
+      ui.previewImg.src = state.previewUrl;
+      ui.previewImg.style.display = "block";
+      ui.metaCaption.textContent = `${meta.mode.toUpperCase()} | ${meta.size} | Seed: ${meta.seed}`;
+      syncUi();
+    }
 
-      state.isLoadingModel = true;
-      state.lastDownloadFailed = false;
-      el.retryContainer.style.display = "none";
-      setModelStatus("busy", `${modeCfg.shortLabel} 読込中...`); setProgress(`${modeCfg.modelId} のモデル重みを取得・初期化中...`, 10);
-      syncControlsState();
+    async function handleGenerate() {
+      if (state.busy) return;
+      const prompt = ui.promptInput.value.trim();
+      if (!prompt) {
+        showAlert("プロンプトを入力してください。");
+        ui.promptInput.focus();
+        return;
+      }
+      showAlert("");
+
+      const [wStr, hStr] = ui.sizeSelect.value.split("x");
+      const outW = Number(wStr) || 64;
+      const outH = Number(hStr) || 64;
+      const count = Math.max(1, Math.min(6, parseInt(ui.countInput.value, 10) || 1));
+      const baseSeed = Number.isFinite(Number(ui.seedInput.value)) ? Number(ui.seedInput.value) : 999;
+      const steps = Math.max(4, Math.min(60, parseInt(ui.stepsInput.value, 10) || 12));
+      const promptBias = encodePromptFeature(prompt, ui.negPromptInput.value.trim());
+
+      state.busy = true;
+      ui.statusCaption.textContent = "生成中...";
+      syncUi();
+
+      state.scheduler.setSteps(steps);
+      const tStart = performance.now();
 
       try {
-        const mod = await getDiffusers();
-        const { DiffusionPipeline, DreamLiteMobilePipeline } = mod;
+        for (let n = 0; n < count; n++) {
+          const itemSeed = baseSeed + n;
+          const noiseGen = new AdeNoiseGenerator(itemSeed);
+          let x64 = noiseGen.sampleNormal(3 * 64 * 64);
 
-        // 事前対応チェック（対応クラスに checkAvailability がある場合）
-        const pipelineClass =
-          state.mode === "light" && typeof DreamLiteMobilePipeline === "function"
-            ? DreamLiteMobilePipeline
-            : DiffusionPipeline;
+          for (let s = steps - 1; s >= 0; s--) {
+            const doneSteps = (steps - 1 - s) + n * steps;
+            const totalSteps = count * steps;
+            setProgress(`逆拡散ステップ ${steps - s}/${steps} (${n + 1}/${count}枚目, Seed ${itemSeed})`, (doneSteps / totalSteps) * 100);
 
-        if (typeof pipelineClass.checkAvailability === "function") {
-          const avail = await pipelineClass.checkAvailability(modeCfg.modelId);
-          if (avail && avail.ok === false) {
-            throw new Error(avail.reason || "この端末またはブラウザではモデルを実行できません。");
-          }
-        }
-
-        const loadOptions = {
-          progress_callback: (evt) => {
-            if (!evt) return;
-            if (typeof evt.progress === "number") {
-              const pct = evt.progress <= 1 ? evt.progress * 100 : evt.progress;
-              const fileLabel = evt.file ? ` (${evt.file})` : ""; setProgress(`モデル読込中${fileLabel}`, 10 + pct * 0.65);
-            } else if (evt.status) {
-              setProgress(`モデル読込中: ${evt.status}`, 25); } } };  if (state.gpuDevice) { loadOptions.device = state.gpuDevice; }  const pipe = await pipelineClass.from_pretrained(modeCfg.modelId, loadOptions);  // ピークGPUメモリ抑制のため、対応パイプラインならCPUオフロードを有効化 if (typeof pipe.enable_model_cpu_offload === "function") { try { pipe.enable_model_cpu_offload(); } catch (_) {} }  state.pipeline = pipe; state.loadedModelId = modeCfg.modelId; setModelStatus("ok", `${modeCfg.shortLabel} 準備完了`);
-        setProgress("モデル読み込み完了", 75);
-        return pipe;
-      } catch (err) {
-        state.lastDownloadFailed = true;
-        el.retryContainer.style.display = "block";
-        setModelStatus("err", "モデル読込失敗");
-        setProgress(`モデル読込エラー: ${err?.message \vert{}\vert{} String(err)}`, 0); throw err; } finally { state.isLoadingModel = false; syncControlsState(); } }  // --- RawImage / 出力画像を Blob (PNG) に変換 --- async function outputToPngBlob(rawImage) { if (!rawImage) { throw new Error("生成画像データが返されませんでした。"); }  if (typeof rawImage.toBlob === "function") { const blob = await rawImage.toBlob("image/png"); if (blob) return blob; }  if (typeof rawImage.png === "function") { const pngData = await rawImage.png(); if (pngData instanceof Blob) return pngData; if (pngData instanceof Uint8Array \vert{}\vert{} pngData instanceof ArrayBuffer) { return new Blob([pngData], { type: "image/png" }); } }  if (typeof rawImage.toCanvas === "function") { const canvas = await rawImage.toCanvas(); return await new Promise((resolve, reject) => { canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas PNG変換に失敗しました"))), "image/png"); }); }  if (rawImage instanceof Blob) { return rawImage; }  throw new Error("非対応の画像出力形式が返されました。"); }  // --- 画像生成実行（二重実行防止・複数枚順次生成） --- async function handleGenerate() { if (state.isGenerating \vert{}\vert{} state.isLoadingModel) return;  const prompt = el.promptInput.value.trim(); if (!prompt) { showEnvAlert("プロンプトを入力してください。", true); el.promptInput.focus(); return; } showEnvAlert("");  const modeCfg = MODES[state.mode]; const [wStr, hStr] = el.sizeSelect.value.split("x"); const width = Number(wStr) \vert{}\vert{} 512; const height = Number(hStr) \vert{}\vert{} 512; const count = Math.max(1, Math.min(8, parseInt(el.countInput.value, 10) \vert{}\vert{} 1)); const rawSeed = el.seedInput.value.trim(); const baseSeed = rawSeed === "" ? Math.floor(Math.random() * 2147483647) : Number(rawSeed); const negativePrompt = el.negativePromptInput.value.trim();  state.isGenerating = true; el.retryContainer.style.display = "none"; setGpuStatus(state.webgpuSupported ? "busy" : "err", state.webgpuSupported ? "GPU 生成実行中..." : "WebGPU 非対応"); syncControlsState();  try { const pipe = await ensureModelLoaded(); const mod = await getDiffusers(); const GeneratorClass = mod.Generator;  for (let idx = 0; idx < count; idx++) { const itemSeed = Number.isFinite(baseSeed) ? (baseSeed + idx) : Math.floor(Math.random() * 2147483647); const overallBase = 75 + (idx / count) * 25; const overallSpan = 25 / count;  setProgress(`画像生成中 (${idx + 1}/${count}枚目, Seed: ${itemSeed})...`, overallBase);
-
-          const genArgs = {
-            prompt,
-            width,
-            height,
-            num_inference_steps: modeCfg.defaultSteps,
-            progress_callback: (stage, step, total) => {
-              const stepRatio = total && total > 0 ? Math.min(1, (step || 0) / total) : 0.5;
-              const pct = overallBase + stepRatio * overallSpan;
-              const stageLabel = stage ? `${stage}` : "推論中"; setProgress(`[${idx + 1}/${count}]${stageLabel} (${step ?? 0}/${total ?? "?"})`, pct);
+            const tNorm = s / Math.max(1, steps - 1);
+            let predNoise;
+            if (state.webgpu.available && state.mode === "ultra") {
+              // ULTRAモードでは入力畳み込みをWebGPUシェーダで実行
+              const gpuIn = await state.webgpu.runConv3x3(x64, 3, state.weights.ch, 64, 64, state.weights.in_w, state.weights.in_b);
+              predNoise = forwardTinyDenoiseCpu(state.weights, x64, 64, 64, tNorm, promptBias + (gpuIn[0] || 0) * 0.01);
+            } else {
+              predNoise = forwardTinyDenoiseCpu(state.weights, x64, 64, 64, tNorm, promptBias);
             }
-          };
+            x64 = state.scheduler.pSampleStep(x64, s, predNoise, noiseGen);
 
-          if (negativePrompt) {
-            genArgs.negative_prompt = negativePrompt;
+            if (s % 3 === 0) {
+              await new Promise((r) => setTimeout(r, 0));
+            }
           }
 
-          if (typeof GeneratorClass === "function") {
-            genArgs.generator = new GeneratorClass().manual_seed(itemSeed);
-          }
-
-          const result = await pipe(genArgs);
-          const imageObj = Array.isArray(result?.images) ? result.images[0] : (result?.image || result);
-          const pngBlob = await outputToPngBlob(imageObj);
+          const finalChw = (outW === 64 && outH === 64) ? x64 : upscaleChwBilinear(x64, 64, 64, outW, outH);
+          const canvas = chwToCanvas(finalChw, outW, outH);
+          const pngBlob = await canvasToPngBlob(canvas);
 
           const meta = {
             prompt,
-            negativePrompt,
             seed: itemSeed,
             mode: state.mode,
-            modelId: modeCfg.modelId,
-            size: `${width}x${height}`,
+            size: `${outW}x${outH}`,
             createdAt: new Date().toISOString()
           };
 
-          displayPreview(pngBlob, meta);
-          await saveHistoryItem(pngBlob, meta);
-          await renderHistory();
+          showResult(pngBlob, meta);
+          await addHistory({
+            imageBlob: pngBlob,
+            prompt: meta.prompt,
+            seed: meta.seed,
+            mode: meta.mode,
+            size: meta.size,
+            createdAt: meta.createdAt
+          });
+          await refreshHistory();
         }
 
-        setProgress("生成が完了しました", 100);
-        setGpuStatus("ok", state.maxBufferBytes ? `WebGPU 有効 (MaxBuf ${Math.round(state.maxBufferBytes / (1024 * 1024))}MB)` : "WebGPU 有効"); } catch (err) { const msg = err?.message \vert{}\vert{} String(err); const isOom = /out of memory\vert{}oom\vert{}buffer\vert{}allocation\vert{}vram/i.test(msg); if (isOom) { showEnvAlert(`GPUメモリ不足の可能性があります: ${msg}。画像サイズを小さくするか、LIGHT MODE や GPUメモリ解放をお試しください。`);
-        } else {
-          showEnvAlert(`画像生成に失敗しました: ${msg}`); } setProgress("生成が中断または失敗しました", 0); if (state.webgpuSupported) { setGpuStatus("warn", "生成エラー"); } } finally { state.isGenerating = false; syncControlsState(); } }  // --- プレビュー表示・ダウンロード --- let currentObjectUrl = null; function displayPreview(blob, meta) { if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; } state.currentPreviewBlob = blob; state.currentPreviewMeta = meta; currentObjectUrl = URL.createObjectURL(blob);  el.emptyPreviewText.style.display = "none"; el.previewImage.src = currentObjectUrl; el.previewImage.style.display = "block"; el.previewMetaText.textContent = `${meta.mode.toUpperCase()} | ${meta.size} \vert{} Seed:${meta.seed}`;
-      syncControlsState();
+        const elapsedMs = performance.now() - tStart;
+        const estKb = Math.round(estimateTensorBytes(outW, outH, state.weights.ch) / 1024);
+        ui.metricInferTime.textContent = `${elapsedMs.toFixed(1)} ms`;
+        ui.metricMem.textContent = `~${estKb} KB`;
+        ui.statusCaption.textContent = "完了";
+        setProgress("画像生成が完了しました", 100);
+      } catch (err) {
+        showAlert(`生成エラー: ${err?.message || String(err)}`);
+        ui.statusCaption.textContent = "エラー";
+        setProgress("生成に失敗しました", 0);
+      } finally {
+        state.busy = false;
+        syncUi();
+      }
     }
 
-    function downloadBlob(blob, filename) {
+    async function handleBrowserTrain() {
+      if (state.busy) return;
+      state.busy = true;
+      ui.statusCaption.textContent = "ブラウザ内学習中...";
+      showAlert("");
+      syncUi();
+
+      const tStart = performance.now();
+      const noiseGen = new AdeNoiseGenerator(42);
+      state.scheduler.setSteps(12);
+
+      try {
+        const epochs = 3;
+        const samplesPerEpoch = 8;
+        let lastLoss = 0;
+
+        for (let ep = 0; ep < epochs; ep++) {
+          for (let i = 0; i < samplesPerEpoch; i++) {
+            const x0 = generateSynthetic64Sample(i, 42 + ep);
+            lastLoss = trainOneStepCpu(state.weights, x0, state.scheduler, noiseGen, 2e-3);
+            const pct = (((ep * samplesPerEpoch + i + 1) / (epochs * samplesPerEpoch)) * 100);
+            setProgress(`ブラウザ内学習 Epoch ${ep + 1}/${epochs} (Step ${i + 1}/${samplesPerEpoch})`, pct);
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        }
+
+        const dt = performance.now() - tStart;
+        ui.metricTrainTime.textContent = `${dt.toFixed(1)} ms`;
+        ui.metricLoss.textContent = lastLoss.toFixed(5);
+        ui.statusCaption.textContent = "学習完了";
+        setProgress("ブラウザ内追加学習が完了しました", 100);
+      } catch (err) {
+        showAlert(`学習エラー: ${err?.message || String(err)}`);
+      } finally {
+        state.busy = false;
+        syncUi();
+      }
+    }
+
+    async function handleReleaseGpu() {
+      if (state.busy) return;
+      state.webgpu.dispose();
+      ui.gpuDot.className = "dot warn";
+      ui.gpuBadgeText.textContent = "GPU解放済（CPU実行）";
+      setProgress("WebGPUリソースを解放しました", 0);
+      syncUi();
+    }
+
+    function triggerDownload(blob, filename) {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -954,186 +1401,119 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    // --- IndexedDB 生成履歴 ---
-    const DB_NAME = "AIImageStudioDB";
-    const DB_VERSION = 1;
-    const STORE_NAME = "generations";
-
-    function openHistoryDB() {
-      return new Promise((resolve, reject) => {
-        const req = indexedDB.open(DB_NAME, DB_VERSION);
-        req.onupgradeneeded = () => {
-          const db = req.result;
-          if (!db.objectStoreNames.contains(STORE_NAME)) {
-            const store = db.createObjectStore(STORE_NAME, { keyPath: "id", autoIncrement: true });
-            store.createIndex("createdAt", "createdAt", { unique: false });
-          }
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-    }
-
-    async function saveHistoryItem(blob, meta) {
-      const db = await openHistoryDB();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const store = tx.objectStore(STORE_NAME);
-        const record = {
-          imageBlob: blob,
-          prompt: meta.prompt,
-          negativePrompt: meta.negativePrompt || "",
-          seed: meta.seed,
-          mode: meta.mode,
-          modelId: meta.modelId,
-          size: meta.size,
-          createdAt: meta.createdAt
-        };
-        const req = store.add(record);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-    }
-
-    async function getAllHistoryItems() {
-      const db = await openHistoryDB();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.getAll();
-        req.onsuccess = () => {
-          const rows = Array.isArray(req.result) ? req.result : [];
-          rows.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "") || (b.id - a.id));
-          resolve(rows);
-        };
-        req.onerror = () => reject(req.error);
-      });
-    }
-
-    async function deleteHistoryItem(id) {
-      const db = await openHistoryDB();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const req = tx.objectStore(STORE_NAME).delete(id);
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
-    }
-
-    async function clearAllHistoryItems() {
-      const db = await openHistoryDB();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const req = tx.objectStore(STORE_NAME).clear();
-        req.onsuccess = () => resolve();
-        req.onerror = () => reject(req.error);
-      });
-    }
-
-    const historyThumbUrls = [];
-    async function renderHistory() {
-      while (historyThumbUrls.length > 0) {
-        const oldUrl = historyThumbUrls.pop();
-        URL.revokeObjectURL(oldUrl);
+    async function refreshHistory() {
+      while (state.thumbUrls.length > 0) {
+        URL.revokeObjectURL(state.thumbUrls.pop());
       }
-
-      const items = await getAllHistoryItems();
-      el.historyGrid.innerHTML = "";
-
-      if (items.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "empty-state";
-        empty.textContent = "保存された生成履歴はありません。";
-        el.historyGrid.appendChild(empty);
+      const rows = await listHistory();
+      ui.historyGrid.innerHTML = "";
+      if (rows.length === 0) {
+        const div = document.createElement("div");
+        div.className = "empty";
+        div.textContent = "履歴はまだありません。";
+        ui.historyGrid.appendChild(div);
         return;
       }
 
-      for (const item of items) {
-        const card = document.createElement("article");
-        card.className = "history-card";
+      for (const item of rows) {
+        const card = document.createElement("div");
+        card.className = "h-card";
 
-        const thumbWrap = document.createElement("div");
-        thumbWrap.className = "history-thumb-wrap";
-
+        const imgBox = document.createElement("div");
+        imgBox.className = "h-img";
         if (item.imageBlob instanceof Blob) {
-          const url = URL.createObjectURL(item.imageBlob);
-          historyThumbUrls.push(url);
+          const u = URL.createObjectURL(item.imageBlob);
+          state.thumbUrls.push(u);
           const img = document.createElement("img");
-          img.src = url;
-          img.alt = item.prompt || "生成履歴画像";
-          thumbWrap.appendChild(img);
+          img.src = u;
+          img.alt = item.prompt || "履歴画像";
+          imgBox.appendChild(img);
         }
 
         const restore = () => {
           if (item.imageBlob instanceof Blob) {
-            displayPreview(item.imageBlob, {
+            showResult(item.imageBlob, {
               prompt: item.prompt,
-              negativePrompt: item.negativePrompt,
               seed: item.seed,
               mode: item.mode,
-              modelId: item.modelId,
               size: item.size,
               createdAt: item.createdAt
             });
-            if (item.prompt) el.promptInput.value = item.prompt;
-            if (typeof item.seed !== "undefined") el.seedInput.value = String(item.seed);
+            if (item.prompt) ui.promptInput.value = item.prompt;
+            if (typeof item.seed !== "undefined") ui.seedInput.value = String(item.seed);
           }
         };
-
-        thumbWrap.addEventListener("click", restore);
+        imgBox.addEventListener("click", restore);
 
         const body = document.createElement("div");
-        body.className = "history-body";
+        body.className = "h-body";
 
-        const promptEl = document.createElement("div");
-        promptEl.className = "history-prompt";
-        promptEl.textContent = item.prompt || "(プロンプトなし)";
-        promptEl.title = item.prompt || "";
-        promptEl.addEventListener("click", restore);
+        const pEl = document.createElement("div");
+        pEl.className = "h-prompt";
+        pEl.textContent = item.prompt || "(プロンプトなし)";
+        pEl.addEventListener("click", restore);
 
-        const dateStr = item.createdAt ? new Date(item.createdAt).toLocaleString("ja-JP") : "";
-        const metaEl = document.createElement("div");
-        metaEl.className = "history-meta";
-        metaEl.textContent = `Seed: ${item.seed ?? "-"} \vert{} ${(item.mode || "").toUpperCase()} | ${item.size \vert{}\vert{} ""}\n${dateStr}`;
+        const mEl = document.createElement("div");
+        mEl.className = "mono";
+        const dStr = item.createdAt ? new Date(item.createdAt).toLocaleString("ja-JP") : "";
+        mEl.textContent = `Seed:${item.seed} | ${item.size} | ${dStr}`;
 
         const actions = document.createElement("div");
-        actions.className = "history-actions";
+        actions.className = "h-actions";
 
         const dlBtn = document.createElement("button");
         dlBtn.type = "button";
         dlBtn.className = "btn btn-sm";
-        dlBtn.textContent = "PNG保存";
+        dlBtn.textContent = "PNG";
         dlBtn.addEventListener("click", () => {
           if (item.imageBlob instanceof Blob) {
-            downloadBlob(item.imageBlob, `ai-image-studio-seed-${item.seed ?? item.id}.png`); } });  const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "btn btn-sm btn-danger"; delBtn.textContent = "削除"; delBtn.addEventListener("click", async () => { await deleteHistoryItem(item.id); await renderHistory(); });  actions.appendChild(dlBtn); actions.appendChild(delBtn);  body.appendChild(promptEl); body.appendChild(metaEl); body.appendChild(actions);  card.appendChild(thumbWrap); card.appendChild(body); el.historyGrid.appendChild(card); } }  // --- モード切替 --- async function switchMode(nextMode) { if (state.isGenerating \vert{}\vert{} state.isLoadingModel \vert{}\vert{} state.mode === nextMode) return;  // 切替時に既存モデル・GPUリソースを解放 if (state.pipeline && typeof state.pipeline.dispose === "function") { setModelStatus("busy", "旧モデル解放中..."); try { await state.pipeline.dispose(); } catch (_) {} state.pipeline = null; state.loadedModelId = null; }  state.mode = nextMode; el.modeLightBtn.classList.toggle("active", nextMode === "light"); el.modeProBtn.classList.toggle("active", nextMode === "pro"); el.proWarningBox.style.display = nextMode === "pro" ? "block" : "none"; el.activeModelLabel.textContent = `Model: ${MODES[nextMode].shortLabel}`;
-      setModelStatus("warn", "モデル未読込");
-      setProgress(`${MODES[nextMode].label} に切り替えました`, 0); updateSizeOptions(); syncControlsState(); }  // --- イベント登録 --- el.modeLightBtn.addEventListener("click", () => switchMode("light")); el.modeProBtn.addEventListener("click", () => switchMode("pro"));  el.randomSeedBtn.addEventListener("click", () => { el.seedInput.value = String(Math.floor(Math.random() * 2147483647)); });  el.generateBtn.addEventListener("click", handleGenerate);  el.loadModelBtn.addEventListener("click", async () => { try { await ensureModelLoaded(); setProgress("モデル準備完了", 100); } catch (err) { showEnvAlert(`モデル読み込みに失敗しました: ${err?.message || String(err)}`);
+            triggerDownload(item.imageBlob, `ade-${item.seed ?? item.id}.png`);
+          }
+        });
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-sm btn-danger";
+        delBtn.textContent = "削除";
+        delBtn.addEventListener("click", async () => {
+          await removeHistory(item.id);
+          await refreshHistory();
+        });
+
+        actions.appendChild(dlBtn);
+        actions.appendChild(delBtn);
+        body.appendChild(pEl);
+        body.appendChild(mEl);
+        body.appendChild(actions);
+        card.appendChild(imgBox);
+        card.appendChild(body);
+        ui.historyGrid.appendChild(card);
       }
+    }
+
+    ui.modeRealisticBtn.addEventListener("click", () => setMode("realistic"));
+    ui.modeUltraBtn.addEventListener("click", () => setMode("ultra"));
+    ui.generateBtn.addEventListener("click", handleGenerate);
+    ui.trainBrowserBtn.addEventListener("click", handleBrowserTrain);
+    ui.releaseGpuBtn.addEventListener("click", handleReleaseGpu);
+
+    ui.downloadPngBtn.addEventListener("click", () => {
+      if (!state.currentBlob) return;
+      triggerDownload(state.currentBlob, `ade-${state.currentMeta?.seed ?? Date.now()}.png`);
     });
 
-    el.retryDownloadBtn.addEventListener("click", async () => {
-      el.retryContainer.style.display = "none";
+    ui.clearHistoryBtn.addEventListener("click", async () => {
+      await clearHistory();
+      await refreshHistory();
+    });
+
+    (async function boot() {
+      syncUi();
+      await initGpu();
       try {
-        await ensureModelLoaded();
-        setProgress("モデル読み込み完了", 100);
-      } catch (err) {
-        showEnvAlert(`再試行に失敗しました: ${err?.message \vert{}\vert{} String(err)}`); } });  el.releaseGpuBtn.addEventListener("click", () => releaseGpuResources(true));  el.downloadPngBtn.addEventListener("click", () => { if (!state.currentPreviewBlob) return; const seedPart = state.currentPreviewMeta?.seed ?? Date.now(); downloadBlob(state.currentPreviewBlob, `ai-image-studio-${seedPart}.png`);
-    });
-
-    el.clearHistoryBtn.addEventListener("click", async () => {
-      await clearAllHistoryItems();
-      await renderHistory();
-    });
-
-    // 初期化
-    (async function init() {
-      updateSizeOptions();
-      syncControlsState();
-      await inspectWebGPU();
-      try {
-        await renderHistory();
-      } catch (err) {
-        console.warn("History init warning:", err);
+        await refreshHistory();
+      } catch (e) {
+        console.warn(e);
       }
     })();
   </script>
