@@ -49,7 +49,7 @@
       font-size: 13px;
       color: #e2e8f0;
     }
-    button, select {
+    button {
       padding: 6px 10px;
       border-radius: 6px;
       border: 1px solid rgba(255, 255, 255, 0.18);
@@ -58,7 +58,7 @@
       font-size: 13px;
       cursor: pointer;
     }
-    button:hover, select:hover { background: #373e4d; }
+    button:hover { background: #373e4d; }
     input[type="range"] {
       width: 100px;
       accent-color: #3b82f6;
@@ -98,14 +98,6 @@
       <span id="speed-value">1.5 駒/秒</span>
     </div>
 
-    <div class="control-group">
-      <label for="rot-mode">角度:</label>
-      <select id="rot-mode">
-        <option value="targetInit" selected>移動先メッシュの初期角度を適用</option>
-        <option value="pathLook">移動先座標へ向かう角度を計算</option>
-      </select>
-    </div>
-
     <span id="status">ファイル未選択</span>
     <div id="debug-rot">初期角度情報: 未読み込み</div>
   </div>
@@ -124,7 +116,6 @@
     const togglePlayBtn = document.getElementById('toggle-play');
     const speedSlider = document.getElementById('speed-slider');
     const speedValueEl = document.getElementById('speed-value');
-    const rotModeSelect = document.getElementById('rot-mode');
     const statusEl = document.getElementById('status');
     const debugRotEl = document.getElementById('debug-rot');
 
@@ -221,9 +212,8 @@
       return builtTracks;
     }
 
+    // 移動するメッシュの座標を現在位置→移動先位置へ補間し、角度は移動先メッシュの初期角度をそのまま適用
     function updateTracks(phase) {
-      const mode = rotModeSelect.value;
-
       for (const track of tracks) {
         const meshes = track.meshes;
         const n = meshes.length;
@@ -242,25 +232,8 @@
           const nextMesh = meshes[nextIdx];
 
           mover.obj.position.lerpVectors(curMesh.initPos, nextMesh.initPos, t);
-          mover.obj.scale.lerpVectors(curMesh.initScale, nextMesh.initScale, t);
-
-          if (mode === 'targetInit') {
-            // 移動先メッシュ（nextMesh）の初期角度をそのまま適用
-            mover.obj.quaternion.copy(nextMesh.initQuat);
-          } else {
-            // 移動先座標へのベクトルから進行角度を算出
-            const dir = new THREE.Vector3().subVectors(nextMesh.initPos, curMesh.initPos);
-            if (dir.lengthSq() > 1e-10) {
-              dir.normalize();
-              const targetQuat = new THREE.Quaternion().setFromUnitVectors(
-                new THREE.Vector3(0, 0, 1),
-                dir
-              );
-              mover.obj.quaternion.copy(targetQuat);
-            } else {
-              mover.obj.quaternion.copy(nextMesh.initQuat);
-            }
-          }
+          mover.obj.scale.copy(nextMesh.initScale);
+          mover.obj.quaternion.copy(nextMesh.initQuat);
         }
       }
     }
