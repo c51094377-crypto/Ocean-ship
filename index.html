@@ -49,7 +49,7 @@
       font-size: 13px;
       color: #e2e8f0;
     }
-    button {
+    button, select {
       padding: 6px 10px;
       border-radius: 6px;
       border: 1px solid rgba(255, 255, 255, 0.18);
@@ -58,7 +58,7 @@
       font-size: 13px;
       cursor: pointer;
     }
-    button:hover { background: #373e4d; }
+    button:hover, select:hover { background: #373e4d; }
     input[type="range"] {
       width: 100px;
       accent-color: #3b82f6;
@@ -97,6 +97,14 @@
       <span id="speed-value">1.5 駒/秒</span>
     </div>
 
+    <div class="control-group">
+      <label for="rot-apply">移動先角度:</label>
+      <select id="rot-apply">
+        <option value="lerp" selected>移動中になめらかに適用</option>
+        <option value="snap">移動先メッシュの角度をそのまま適用</option>
+      </select>
+    </div>
+
     <span id="status">ファイル未選択</span>
   </div>
 
@@ -114,6 +122,7 @@
     const togglePlayBtn = document.getElementById('toggle-play');
     const speedSlider = document.getElementById('speed-slider');
     const speedValueEl = document.getElementById('speed-value');
+    const rotApplySelect = document.getElementById('rot-apply');
     const statusEl = document.getElementById('status');
 
     const scene = new THREE.Scene();
@@ -162,7 +171,7 @@
       speedValueEl.textContent = `${val.toFixed(1)} 駒/秒`;
     });
 
-    // ファイル読み込み時の各メッシュ（R1..R48 / L1..L48）の初期座標・初期角度をそのまま記録
+    // R1..R48 / L1..L48 のファイル内初期座標・角度をそのまま記録
     function setupTrackSystem(root) {
       const prefixes = ['R', 'L'];
       const builtTracks = [];
@@ -187,7 +196,7 @@
         if (objects.length === TRACK_COUNT && poses.length === TRACK_COUNT) {
           const items = objects.map((obj, baseIndex) => ({
             obj,
-            baseIndex, // 0 -> R1/L1, 1 -> R2/L2 ...
+            baseIndex,
             poses,
           }));
           builtTracks.push({ prefix, items });
@@ -198,24 +207,33 @@
       return builtTracks;
     }
 
-    // 現在のスロットから次のスロットへ進むとき、移動先メッシュのファイル内角度（quat）へ補間適用
+    // 移動するメッシュ（item.obj）に、移動先メッシュ（nextPose）の角度を適用する
     function updateTracks(phase) {
+      const rotMode = rotApplySelect.value;
+
       for (const track of tracks) {
         for (const item of track.items) {
           const n = item.poses.length;
           const rawPos = (item.baseIndex + phase) % n;
           const wrappedPos = rawPos < 0 ? rawPos + n : rawPos;
 
-          const curIndex = Math.floor(wrappedPos) % n;
-          const nextIndex = (curIndex + 1) % n;
+          const curIdx = Math.floor(wrappedPos) % n;
+          const nextIdx = (curIdx + 1) % n;
           const t = wrappedPos - Math.floor(wrappedPos);
 
-          const curPose = item.poses[curIndex];
-          const nextPose = item.poses[nextIndex];
+          const curPose = item.poses[curIdx];
+          const nextPose = item.poses[nextIdx];
 
+          // 座標は現在位置から移動先位置へ補間
           item.obj.position.lerpVectors(curPose.pos, nextPose.pos, t);
-          item.obj.quaternion.slerpQuaternions(curPose.quat, nextPose.quat, t);
           item.obj.scale.lerpVectors(curPose.scale, nextPose.scale, t);
+
+          // 角度は移動先メッシュ（nextPose）がファイル内で持つ角度を適用
+          if (rotMode === 'snap') {
+            item.obj.quaternion.copy(nextPose.quat);
+          } else {
+            item.obj.quaternion.slerpQuaternions(curPose.quat, nextPose.quat, t);
+          }
         }
       }
     }
