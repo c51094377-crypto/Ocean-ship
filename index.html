@@ -49,7 +49,7 @@
       font-size: 13px;
       color: #e2e8f0;
     }
-    button, select {
+    button {
       padding: 6px 10px;
       border-radius: 6px;
       border: 1px solid rgba(255, 255, 255, 0.18);
@@ -58,7 +58,7 @@
       font-size: 13px;
       cursor: pointer;
     }
-    button:hover, select:hover { background: #373e4d; }
+    button:hover { background: #373e4d; }
     input[type="range"] {
       width: 100px;
       accent-color: #3b82f6;
@@ -97,14 +97,6 @@
       <span id="speed-value">1.5 駒/秒</span>
     </div>
 
-    <div class="control-group">
-      <label for="angle-mode">角度:</label>
-      <select id="angle-mode">
-        <option value="target" selected>移動先の角度を適用</option>
-        <option value="tangent">進行方向に向ける</option>
-      </select>
-    </div>
-
     <span id="status">ファイル未選択</span>
   </div>
 
@@ -122,7 +114,6 @@
     const togglePlayBtn = document.getElementById('toggle-play');
     const speedSlider = document.getElementById('speed-slider');
     const speedValueEl = document.getElementById('speed-value');
-    const angleModeSelect = document.getElementById('angle-mode');
     const statusEl = document.getElementById('status');
 
     const scene = new THREE.Scene();
@@ -171,41 +162,33 @@
       speedValueEl.textContent = `${val.toFixed(1)} 駒/秒`;
     });
 
-    // R1..R48 / L1..L48 の初期ワールド座標・回転・スケールを記録
+    // 各メッシュ（R1..R48 / L1..L48）が持つローカル座標・ローカル角度をそのまま保存
     function setupTrackSystem(root) {
-      root.updateMatrixWorld(true);
       const prefixes = ['R', 'L'];
       const builtTracks = [];
 
       for (const prefix of prefixes) {
         const objects = [];
-        const nodes = [];
+        const poses = [];
 
         for (let i = 1; i <= TRACK_COUNT; i++) {
           const name = `${prefix}${i}`;
           const obj = root.getObjectByName(name);
           if (!obj) break;
 
-          const worldPos = new THREE.Vector3();
-          const worldQuat = new THREE.Quaternion();
-          const worldScale = new THREE.Vector3();
-          obj.getWorldPosition(worldPos);
-          obj.getWorldQuaternion(worldQuat);
-          obj.getWorldScale(worldScale);
-
           objects.push(obj);
-          nodes.push({
-            pos: worldPos,
-            quat: worldQuat,
-            scale: worldScale,
+          poses.push({
+            pos: obj.position.clone(),
+            quat: obj.quaternion.clone(),
+            scale: obj.scale.clone(),
           });
         }
 
-        if (objects.length === TRACK_COUNT && nodes.length === TRACK_COUNT) {
+        if (objects.length === TRACK_COUNT && poses.length === TRACK_COUNT) {
           const items = objects.map((obj, slotIndex) => ({
             obj,
             slotIndex,
-            nodes,
+            poses,
           }));
           builtTracks.push({ prefix, items });
         }
@@ -215,38 +198,11 @@
       return builtTracks;
     }
 
-    function applyWorldTransform(obj, worldPos, worldQuat, worldScale) {
-      if (obj.parent) {
-        obj.parent.updateMatrixWorld(true);
-        const parentWorldQuat = new THREE.Quaternion();
-        const parentWorldScale = new THREE.Vector3();
-        obj.parent.getWorldQuaternion(parentWorldQuat);
-        obj.parent.getWorldScale(parentWorldScale);
-
-        const localPos = obj.parent.worldToLocal(worldPos.clone());
-        const localQuat = parentWorldQuat.clone().invert().multiply(worldQuat);
-        const localScale = new THREE.Vector3(
-          worldScale.x / (parentWorldScale.x || 1),
-          worldScale.y / (parentWorldScale.y || 1),
-          worldScale.z / (parentWorldScale.z || 1)
-        );
-
-        obj.position.copy(localPos);
-        obj.quaternion.copy(localQuat);
-        obj.scale.copy(localScale);
-      } else {
-        obj.position.copy(worldPos);
-        obj.quaternion.copy(worldQuat);
-        obj.scale.copy(worldScale);
-      }
-    }
-
+    // i0 -> i1 へ進むとき、i1 が持つローカル座標・ローカル角度へ補間適用
     function updateTracks(phase) {
-      const mode = angleModeSelect.value;
-
       for (const track of tracks) {
         for (const item of track.items) {
-          const n = item.nodes.length;
+          const n = item.poses.length;
           const rawPos = (item.slotIndex + phase) % n;
           const wrappedPos = rawPos < 0 ? rawPos + n : rawPos;
 
@@ -254,34 +210,16 @@
           const i1 = (i0 + 1) % n;
           const t = wrappedPos - Math.floor(wrappedPos);
 
-          const p0 = item.nodes[i0];
-          const p1 = item.nodes[i1];
+          const p0 = item.poses[i0];
+          const p1 = item.poses[i1];
 
-          const targetPos = new THREE.Vector3().lerpVectors(p0.pos, p1.pos, t);
-          const targetScale = new THREE.Vector3().lerpVectors(p0.scale, p1.scale, t);
-          const targetQuat = new THREE.Quaternion();
-
-          if (mode === 'target') {
-            // 移動先（p1）の角度へ補間適用
-            targetQuat.slerpQuaternions(p0.quat, p1.quat, t);
-          } else {
-            // p0 -> p1 の進行方向ベクトルに合わせて回転
-            const dir = new THREE.Vector3().subVectors(p1.pos, p0.pos);
-            if (dir.lengthSq() > 1e-10) {
-              dir.normalize();
-              const forward = new THREE.Vector3(0, 0, 1);
-              targetQuat.setFromUnitVectors(forward, dir);
-            } else {
-              targetQuat.copy(p1.quat);
-            }
-          }
-
-          applyWorldTransform(item.obj, targetPos, targetQuat, targetScale);
+          item.obj.position.lerpVectors(p0.pos, p1.pos, t);
+          item.obj.quaternion.slerpQuaternions(p0.quat, p1.quat, t);
+          item.obj.scale.lerpVectors(p0.scale, p1.scale, t);
         }
       }
     }
 
-    // モデルの座標は動かさず、カメラ側だけ合わせる
     function fitCameraToObject(object) {
       object.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(object);
