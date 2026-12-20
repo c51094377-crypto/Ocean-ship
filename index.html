@@ -58,7 +58,7 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 440px;
+      max-width: 520px;
     }
     #help {
       position: fixed;
@@ -117,10 +117,10 @@
     const GRAVITY = 22.0;
     const JUMP_SPEED = 7.5;
 
-    // R1〜R47 / L1〜L47 メッシュ自身の移動・角度追従スピード（ゆっくり滑らか）
-    const MESH_MOVE_SPEED = 1.5;
-    const MESH_ROT_SPEED = 1.6;
-    const MESH_ARRIVE_DIST = 0.03;
+    // L1〜L47 / R1〜R47 メッシュの移動・回転スピード（ゆっくり滑らか）
+    const MESH_MOVE_SPEED = 2.2;
+    const MESH_ROT_SPEED = 2.2;
+    const MESH_ARRIVE_DIST = 0.04;
 
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('file-input');
@@ -159,8 +159,6 @@
     let currentModel = null;
     let currentObjectUrl = null;
     let collidableMeshes = [];
-
-    // 動くメッシュ（L1〜L47 / R1〜R47）のアニメーション管理リスト
     let animatedRouteMeshes = [];
 
     const playerEyePos = new THREE.Vector3(0, EYE_OFFSET_Y + 1, 4);
@@ -190,42 +188,57 @@
       return meshes;
     }
 
-    // R1〜R47 / L1〜L47 メッシュを収集し、各メッシュが次の番号（L1→L2...→L47→L1）の座標・角度へループ移動する設定を構築
+    // "L1"〜"L47", "R1"〜"R47"（L01, L_1, L1.001, グループ内メッシュ等にも対応）を番号順に抽出
+    function parseLRCode(name) {
+      if (!name) return null;
+      const trimmed = name.trim();
+      // 先頭または区切り後の L/R + 1〜2桁の数字（1〜47）を検出
+      const m = trimmed.match(/^(?:mesh[_-]?)?([lr])[_-]?0*(\d{1,2})(?:[._-].*)?$/i);
+      if (!m) return null;
+      const side = m[1].toUpperCase();
+      const num = parseInt(m[2], 10);
+      if (num < 1 || num > 47) return null;
+      return { side, num };
+    }
+
     function setupAnimatedRouteMeshes(root) {
       root.updateMatrixWorld(true);
       const mapL = new Map();
       const mapR = new Map();
-      const pattern = /^([lr])(\d{1,2})$/i;
 
       root.traverse((obj) => {
-        if (!obj.isMesh || !obj.geometry) return;
-        const name = (obj.name || '').trim();
-        const match = name.match(pattern);
-        if (!match) return;
+        const parsed = parseLRCode(obj.name);
+        if (!parsed) return;
 
-        const side = match[1].toUpperCase();
-        const num = parseInt(match[2], 10);
-        if (num < 1 || num > 47) return;
+        // 対象がメッシュでなければ配下の最初のメッシュを探す
+        let targetObj = obj;
+        if (!obj.isMesh) {
+          let childMesh = null;
+          obj.traverse((c) => {
+            if (!childMesh && c.isMesh) childMesh = c;
+          });
+          if (!childMesh) return;
+          targetObj = obj;
+        }
 
         const worldPos = new THREE.Vector3();
         const worldQuat = new THREE.Quaternion();
-        obj.getWorldPosition(worldPos);
-        obj.getWorldQuaternion(worldQuat);
+        targetObj.getWorldPosition(worldPos);
+        targetObj.getWorldQuaternion(worldQuat);
 
         const entry = {
-          obj,
-          side,
-          index: num,
-          // 初期基準のワールド位置・回転を保存
+          obj: targetObj,
+          name: obj.name,
+          side: parsed.side,
+          index: parsed.num,
           baseWorldPos: worldPos.clone(),
-          baseWorldQuat: worldQuat.clone(),
-          targetSlotIndex: 0
+          baseWorldQuat: worldQuat.clone()
         };
 
-        if (side === 'L' && !mapL.has(num)) {
-          mapL.set(num, entry);
-        } else if (side === 'R' && !mapR.has(num)) {
-          mapR.set(num, entry);
+        if (parsed.side === 'L' && !mapL.has(parsed.num)) {
+          mapL.set(parsed.num, entry);
+        } else if (parsed.side === 'R' && !mapR.has(parsed.num)) {
+          mapR.set(parsed.num, entry);
         }
       });
 
@@ -235,7 +248,6 @@
       const runners = [];
       for (const group of [listL, listR]) {
         if (group.length < 2) continue;
-        // 各メッシュは自分の次のスロット（最後は先頭スロットへループ）を目指す
         const slots = group.map((item) => ({
           pos: item.baseWorldPos.clone(),
           quat: item.baseWorldQuat.clone()
@@ -245,16 +257,14 @@
           runners.push({
             obj: item.obj,
             slots,
-            // 最初は次のスロット（L1ならL2の座標・角度）へ向かう
             currentTargetIdx: (idx + 1) % slots.length
           });
         });
       }
 
-      return runners;
+      return { runners, countL: listL.length, countR: listR.length };
     }
 
-    // 毎フレーム、L1〜L47 / R1〜R47 メッシュを次のスロットの座標と角度へゆっくり滑らかに動かす
     function updateAnimatedRouteMeshes(dt) {
       if (animatedRouteMeshes.length === 0) return;
 
@@ -264,8 +274,8 @@
       const localTargetPos = new THREE.Vector3();
       const localTargetQuat = new THREE.Quaternion();
 
-      const moveAlpha = 1 - Math.exp(-MESH_MOVE_SPEED * dt);
-      const rotAlpha = 1 - Math.exp(-MESH_ROT_SPEED * dt);
+      const moveAlpha = Math.min(1, MESH_MOVE_SPEED * dt);
+      const rotAlpha = Math.min(1, MESH_ROT_SPEED * dt);
 
       for (const item of animatedRouteMeshes) {
         const { obj, slots } = item;
@@ -274,11 +284,9 @@
         obj.getWorldPosition(tmpPos);
         obj.getWorldQuaternion(tmpQuat);
 
-        // 現在ワールド座標・角度から目標スロットへ滑らかに補間
         tmpPos.lerp(goal.pos, moveAlpha);
         tmpQuat.slerp(goal.quat, rotAlpha);
 
-        // 親ノードのワールド変換を考慮してローカル座標・回転へ反映
         if (obj.parent) {
           obj.parent.updateWorldMatrix(true, false);
           localTargetPos.copy(tmpPos);
@@ -293,10 +301,9 @@
           obj.quaternion.copy(tmpQuat);
         }
 
-        // 目標座標・角度に十分近づいたら、さらに次のスロットへ進める（L47の次はL1へ戻る）
         const dist = tmpPos.distanceTo(goal.pos);
         const angleDiff = tmpQuat.angleTo(goal.quat);
-        if (dist <= MESH_ARRIVE_DIST && angleDiff <= 0.04) {
+        if (dist <= MESH_ARRIVE_DIST && angleDiff <= 0.05) {
           item.currentTargetIdx = (item.currentTargetIdx + 1) % slots.length;
         }
       }
@@ -500,7 +507,8 @@
           scene.add(currentModel);
 
           collidableMeshes = collectMeshes(currentModel);
-          animatedRouteMeshes = setupAnimatedRouteMeshes(currentModel);
+          const { runners, countL, countR } = setupAnimatedRouteMeshes(currentModel);
+          animatedRouteMeshes = runners;
 
           const foundCam = findCameraNamedCamera(currentModel);
           applyCameraSettingsFromGLB(foundCam);
@@ -534,7 +542,7 @@
           }
 
           resetPosition();
-          statusEl.textContent = `表示中: ${file.name}（自動巡回メッシュ: ${animatedRouteMeshes.length}個）`;
+          statusEl.textContent = `${file.name} | L:${countL}個 / R:${countR}個（巡回稼働中:${animatedRouteMeshes.length}）`;
         },
         undefined,
         (error) => {
