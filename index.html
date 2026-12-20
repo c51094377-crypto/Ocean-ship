@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>GLB FPS & Path Viewer</title>
+  <title>GLB FPS Viewer</title>
   <style>
     * {
       box-sizing: border-box;
@@ -25,9 +25,8 @@
       left: 16px;
       z-index: 10;
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       background: rgba(30, 33, 40, 0.88);
       backdrop-filter: blur(8px);
       padding: 10px 14px;
@@ -51,28 +50,6 @@
     }
     #file-input {
       display: none;
-    }
-    button {
-      padding: 8px 12px;
-      border-radius: 6px;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      background: #2b303b;
-      color: #f8fafc;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.2s;
-    }
-    button:hover:not(:disabled) {
-      background: #373e4d;
-    }
-    button.active {
-      background: #16a34a;
-      border-color: #22c55e;
-    }
-    button:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
     }
     #status {
       font-size: 13px;
@@ -119,14 +96,11 @@
   <div id="toolbar">
     <label class="file-label" for="file-input">.glbファイルを選択</label>
     <input type="file" id="file-input" accept=".glb,model/gltf-binary" />
-    <button id="btn-route-l" disabled>L1→L47 順路</button>
-    <button id="btn-route-r" disabled>R1→R47 順路</button>
-    <button id="btn-route-stop" disabled>順路停止</button>
     <span id="status">ファイルが選択されていません</span>
   </div>
 
   <div id="help">
-    <strong>WASD</strong>: 移動 / <strong>画面ドラッグ</strong>: 首を回す / <strong>Space</strong>: ジャンプ / <strong>G</strong>: 順路ON・OFF / <strong>R</strong>: 初期位置へ戻る
+    <strong>WASD</strong>: 移動 / <strong>画面ドラッグ</strong>: 首を回す / <strong>Space</strong>: ジャンプ / <strong>R</strong>: 初期位置へ戻る
   </div>
 
   <div id="canvas-container"></div>
@@ -142,16 +116,14 @@
     const GRAVITY = 22.0;
     const JUMP_SPEED = 7.5;
 
-    // 順路移動（L1〜L47 / R1〜R47）の滑らか追従速度
-    const ROUTE_MOVE_SPEED = 2.6;
-    const ROUTE_ROT_LERP = 2.4;
-    const ROUTE_ARRIVE_DIST = 0.25;
+    // L1〜L47 / R1〜R47 メッシュのゆっくり滑らかな移動・回転速度
+    const MESH_MOVE_SPEED = 2.5;
+    const MESH_ROT_SPEED = 2.0;
+    const MESH_ARRIVE_POS_EPS = 0.03;
+    const MESH_ARRIVE_ANGLE_EPS = 0.02;
 
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('file-input');
-    const btnRouteL = document.getElementById('btn-route-l');
-    const btnRouteR = document.getElementById('btn-route-r');
-    const btnRouteStop = document.getElementById('btn-route-stop');
     const statusEl = document.getElementById('status');
 
     const scene = new THREE.Scene();
@@ -188,12 +160,9 @@
     let currentObjectUrl = null;
     let collidableMeshes = [];
 
-    // 順路データ（L1..L47 / R1..R47）
-    let routeL = [];
-    let routeR = [];
-    let activeRoute = null; // 'L' | 'R' | null
-    let lastSelectedRoute = 'L';
-    let routeIndex = 0;
+    // 常に動き続ける L1..L47 / R1..R47 メッシュのアニメーション管理リスト
+    // 各要素: { mesh, side, index, currentPos, currentQuat, waypoints: [{ pos, quat }], wpIndex }
+    let animatedMeshTracks = [];
 
     const playerEyePos = new THREE.Vector3(0, EYE_OFFSET_Y + 1, 4);
     let yaw = 0;
@@ -222,54 +191,124 @@
       return meshes;
     }
 
-    // R1〜R47, L1〜L47 メッシュを番号順に抽出（メッシュ中心座標＋ワールド角度）
-    function extractSequentialRoutes(root) {
+    // L1〜L47 / R1〜R47 の各メッシュが「次の番号の座標・角度」へ進み、
+    // 終端（47側）の座標と角度になったら先頭（1側）へ戻って動き続けるトラックを構築
+    function buildAnimatedMeshTracks(root) {
       root.updateMatrixWorld(true);
-      const mapL = new Map();
-      const mapR = new Map();
       const pattern = /^([lr])(\d{1,2})$/i;
+      const bySide = { L: [], R: [] };
 
       root.traverse((obj) => {
         if (!obj.isMesh || !obj.geometry) return;
-        const rawName = (obj.name || '').trim();
-        const match = rawName.match(pattern);
-        if (!match) return;
+        const name = (obj.name || '').trim();
+        const m = name.match(pattern);
+        if (!m) return;
 
-        const side = match[1].toUpperCase();
-        const num = parseInt(match[2], 10);
+        const side = m[1].toUpperCase();
+        const num = parseInt(m[2], 10);
         if (num < 1 || num > 47) return;
 
-        obj.geometry.computeBoundingBox();
-        const worldCenter = new THREE.Vector3();
-        if (obj.geometry.boundingBox) {
-          obj.geometry.boundingBox.getCenter(worldCenter);
-          worldCenter.applyMatrix4(obj.matrixWorld);
-        } else {
-          obj.getWorldPosition(worldCenter);
-        }
-
+        const worldPos = new THREE.Vector3();
         const worldQuat = new THREE.Quaternion();
+        obj.getWorldPosition(worldPos);
         obj.getWorldQuaternion(worldQuat);
-        const euler = new THREE.Euler().setFromQuaternion(worldQuat, 'YXZ');
 
-        const node = {
-          name: rawName,
+        bySide[side].push({
+          mesh: obj,
+          side,
           index: num,
-          position: worldCenter,
-          yaw: euler.y,
-          pitch: euler.x
-        };
-
-        if (side === 'L' && !mapL.has(num)) {
-          mapL.set(num, node);
-        } else if (side === 'R' && !mapR.has(num)) {
-          mapR.set(num, node);
-        }
+          initPos: worldPos.clone(),
+          initQuat: worldQuat.clone()
+        });
       });
 
-      const listL = Array.from(mapL.values()).sort((a, b) => a.index - b.index);
-      const listR = Array.from(mapR.values()).sort((a, b) => a.index - b.index);
-      return { listL, listR };
+      const tracks = [];
+      for (const side of ['L', 'R']) {
+        const list = bySide[side].sort((a, b) => a.index - b.index);
+        if (list.length < 2) continue;
+
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          // 次のメッシュ i+1, i+2... と進み、終端まで行ったら先頭（0）へ戻す
+          const waypoints = [];
+          for (let step = 1; step <= list.length; step++) {
+            const targetItem = list[(i + step) % list.length];
+            waypoints.push({
+              pos: targetItem.initPos.clone(),
+              quat: targetItem.initQuat.clone()
+            });
+          }
+
+          tracks.push({
+            mesh: item.mesh,
+            side: item.side,
+            index: item.index,
+            currentPos: item.initPos.clone(),
+            currentQuat: item.initQuat.clone(),
+            waypoints,
+            wpIndex: 0
+          });
+        }
+      }
+
+      return tracks;
+    }
+
+    // ワールド座標・ワールド回転をメッシュのローカル空間に変換して適用
+    function applyWorldPoseToMesh(mesh, worldPos, worldQuat) {
+      if (!mesh.parent) {
+        mesh.position.copy(worldPos);
+        mesh.quaternion.copy(worldQuat);
+        mesh.updateMatrixWorld(true);
+        return;
+      }
+
+      mesh.parent.updateMatrixWorld(true);
+      const parentWorldQuat = new THREE.Quaternion();
+      mesh.parent.getWorldQuaternion(parentWorldQuat);
+      const invParentQuat = parentWorldQuat.clone().invert();
+
+      const localPos = mesh.parent.worldToLocal(worldPos.clone());
+      const localQuat = invParentQuat.multiply(worldQuat);
+
+      mesh.position.copy(localPos);
+      mesh.quaternion.copy(localQuat);
+      mesh.updateMatrixWorld(true);
+    }
+
+    // L1〜L47 / R1〜R47 メッシュを毎フレームゆっくり滑らかに移動・回転させる
+    function updateAnimatedMeshes(dt) {
+      if (animatedMeshTracks.length === 0) return;
+
+      for (const track of animatedMeshTracks) {
+        const wp = track.waypoints[track.wpIndex];
+        if (!wp) continue;
+
+        const toTarget = new THREE.Vector3().subVectors(wp.pos, track.currentPos);
+        const dist = toTarget.length();
+
+        if (dist > 1e-5) {
+          const stepDist = Math.min(dist, MESH_MOVE_SPEED * dt);
+          toTarget.normalize().multiplyScalar(stepDist);
+          track.currentPos.add(toTarget);
+        }
+
+        const angleDiff = track.currentQuat.angleTo(wp.quat);
+        if (angleDiff > 1e-5) {
+          const alpha = Math.min(1, (MESH_ROT_SPEED * dt) / Math.max(angleDiff, 1e-4));
+          track.currentQuat.slerp(wp.quat, alpha);
+        }
+
+        applyWorldPoseToMesh(track.mesh, track.currentPos, track.currentQuat);
+
+        // 目標座標・角度に到達したら次のウェイポイントへ（L47側到達後はL1側へ戻る）
+        if (dist <= MESH_ARRIVE_POS_EPS && angleDiff <= MESH_ARRIVE_ANGLE_EPS) {
+          track.currentPos.copy(wp.pos);
+          track.currentQuat.copy(wp.quat);
+          applyWorldPoseToMesh(track.mesh, track.currentPos, track.currentQuat);
+          track.wpIndex = (track.wpIndex + 1) % track.waypoints.length;
+        }
+      }
     }
 
     function findCameraNamedCamera(root) {
@@ -315,7 +354,7 @@
       viewCamera.updateProjectionMatrix();
     }
 
-    // Y - 1.81 を足元基準とした下向きレイキャストで床・階段高さを取得（すり抜け防止のため広範囲サンプリング）
+    // Y - 1.81 を足元基準とした下向きレイキャストで床・階段高さを取得
     function sampleGroundAt(x, eyeY, z, minAllowedY = -Infinity) {
       if (collidableMeshes.length === 0) return null;
 
@@ -328,7 +367,6 @@
       const hits = raycaster.intersectObjects(collidableMeshes, false);
       if (hits.length === 0) return null;
 
-      // 登れる段差（STEP_HEIGHT以内）または足元以下の面で最も高い面を取得
       let bestGroundY = null;
       for (const hit of hits) {
         const y = hit.point.y;
@@ -340,7 +378,6 @@
       }
 
       if (bestGroundY === null) {
-        // すり抜け防止：直近フレームで通過した床面があればそれを優先採用
         for (const hit of hits) {
           if (hit.point.y >= minAllowedY - 0.15) {
             bestGroundY = hit.point.y;
@@ -369,7 +406,6 @@
       const dz = outZ - prevZ;
       const moveDist = Math.hypot(dx, dz);
 
-      // 手すり高さ（腰〜胸〜目線付近）＋段差上部まで細かくチェック
       const checkHeights = [
         feetY + STEP_HEIGHT + 0.15,
         feetY + 0.85,
@@ -378,7 +414,6 @@
         eyeY - 0.25
       ];
 
-      // 移動方向を中心に左右全周16方向＋左右側面を細かくチェック
       const baseAngle = moveDist > 1e-5 ? Math.atan2(dx, dz) : 0;
       const angles = [];
       for (let i = 0; i < 16; i++) {
@@ -400,7 +435,6 @@
           const hits = raycaster.intersectObjects(collidableMeshes, false);
           for (const hit of hits) {
             if (hit.distance < effectiveRadius) {
-              // ヒット地点の上面高さを確認し、STEP_HEIGHT以下の踏面・段差なら登坂許可
               raycaster.set(
                 new THREE.Vector3(hit.point.x, Math.max(h + 1.2, eyeY + 1.5), hit.point.z),
                 downDir
@@ -414,7 +448,6 @@
                 continue;
               }
 
-              // 手すり・壁・細いメッシュから押し戻し
               const overlap = effectiveRadius - hit.distance;
               outX -= dirX * overlap;
               outZ -= dirZ * overlap;
@@ -428,53 +461,12 @@
       return { x: outX, z: outZ };
     }
 
-    // 角度差を [-PI, PI] に正規化
-    function normalizeAngle(rad) {
-      let a = rad;
-      while (a > Math.PI) a -= Math.PI * 2;
-      while (a < -Math.PI) a += Math.PI * 2;
-      return a;
-    }
-
-    // 順路開始（'L' または 'R'）
-    function startRoute(side) {
-      const list = side === 'L' ? routeL : routeR;
-      if (!list || list.length === 0) return;
-
-      activeRoute = side;
-      lastSelectedRoute = side;
-      routeIndex = 0;
-
-      // 現在位置から最も近い、または最初のウェイポイントへ滑らかに向かう
-      const target = list[routeIndex];
-      playerEyePos.x = target.position.x;
-      playerEyePos.z = target.position.z;
-      const gY = sampleGroundAt(playerEyePos.x, playerEyePos.y, playerEyePos.z);
-      if (gY !== null) {
-        playerEyePos.y = gY + EYE_OFFSET_Y;
-      }
-
-      btnRouteL.classList.toggle('active', side === 'L');
-      btnRouteR.classList.toggle('active', side === 'R');
-      btnRouteStop.disabled = false;
-      statusEl.textContent = `順路再生中 (${side}1→${side}${list.length}): ${target.name}`;
-    }
-
-    function stopRoute() {
-      activeRoute = null;
-      btnRouteL.classList.remove('active');
-      btnRouteR.classList.remove('active');
-      btnRouteStop.disabled = true;
-      statusEl.textContent = '自由歩行 (WASD)';
-    }
-
     function syncCameraTransform() {
       viewCamera.position.copy(playerEyePos);
       viewCamera.rotation.set(pitch, yaw, 0, 'YXZ');
     }
 
     function resetPosition() {
-      stopRoute();
       playerEyePos.copy(initialSpawnPos);
       yaw = initialYaw;
       pitch = initialPitch;
@@ -494,7 +486,6 @@
       const file = event.target.files?.[0];
       if (!file) return;
 
-      stopRoute();
       statusEl.textContent = `読み込み中: ${file.name}`;
 
       if (currentModel) {
@@ -506,11 +497,7 @@
       }
 
       collidableMeshes = [];
-      routeL = [];
-      routeR = [];
-      btnRouteL.disabled = true;
-      btnRouteR.disabled = true;
-
+      animatedMeshTracks = [];
       currentObjectUrl = URL.createObjectURL(file);
 
       loader.load(
@@ -520,18 +507,7 @@
           scene.add(currentModel);
 
           collidableMeshes = collectMeshes(currentModel);
-          const { listL, listR } = extractSequentialRoutes(currentModel);
-          routeL = listL;
-          routeR = listR;
-
-          if (routeL.length > 0) {
-            btnRouteL.disabled = false;
-            btnRouteL.textContent = `L${routeL[0].index}→L${routeL[routeL.length - 1].index} 順路 (${routeL.length})`;
-          }
-          if (routeR.length > 0) {
-            btnRouteR.disabled = false;
-            btnRouteR.textContent = `R${routeR[0].index}→R${routeR[routeR.length - 1].index} 順路 (${routeR.length})`;
-          }
+          animatedMeshTracks = buildAnimatedMeshTracks(currentModel);
 
           const foundCam = findCameraNamedCamera(currentModel);
           applyCameraSettingsFromGLB(foundCam);
@@ -548,7 +524,7 @@
             initialYaw = euler.y;
             initialPitch = euler.x;
 
-            statusEl.textContent = `自動切替: "${foundCam.name || 'camera'}" (L:${routeL.length} / R:${routeR.length})`;
+            statusEl.textContent = `自動切替: "${foundCam.name || 'camera'}" (可動メッシュ: ${animatedMeshTracks.length})`;
           } else {
             const box = new THREE.Box3().setFromObject(currentModel);
             if (!box.isEmpty()) {
@@ -578,25 +554,10 @@
       );
     });
 
-    btnRouteL.addEventListener('click', () => startRoute('L'));
-    btnRouteR.addEventListener('click', () => startRoute('R'));
-    btnRouteStop.addEventListener('click', () => stopRoute());
-
     window.addEventListener('keydown', (e) => {
       keys.add(e.code);
       if (e.code === 'KeyR') {
         resetPosition();
-      }
-      if (e.code === 'KeyG') {
-        if (activeRoute) {
-          stopRoute();
-        } else if (lastSelectedRoute === 'R' && routeR.length > 0) {
-          startRoute('R');
-        } else if (routeL.length > 0) {
-          startRoute('L');
-        } else if (routeR.length > 0) {
-          startRoute('R');
-        }
       }
       if (e.code === 'Space' && isGrounded) {
         velocityY = JUMP_SPEED;
@@ -649,52 +610,6 @@
       const prevEyeY = playerEyePos.y;
       const prevFeetY = prevEyeY - EYE_OFFSET_Y;
 
-      let moveDirX = 0;
-      let moveDirZ = 0;
-      let customSpeed = MOVE_SPEED;
-
-      // 順路モード（L1→L2... / R1→R2...）が有効な場合
-      if (activeRoute) {
-        const list = activeRoute === 'L' ? routeL : routeR;
-        if (list.length > 0 && routeIndex < list.length) {
-          const targetNode = list[routeIndex];
-          const toX = targetNode.position.x - playerEyePos.x;
-          const toZ = targetNode.position.z - playerEyePos.z;
-          const horizDist = Math.hypot(toX, toZ);
-
-          // 次のメッシュ座標へ滑らかに進むベクトル
-          if (horizDist > 1e-4) {
-            moveDirX = toX / horizDist;
-            moveDirZ = toZ / horizDist;
-            customSpeed = Math.min(ROUTE_MOVE_SPEED, Math.max(0.8, horizDist * 2.2));
-          }
-
-          // 次のメッシュの角度へゆっくり滑らかに補間
-          const targetYaw = targetNode.yaw;
-          const targetPitch = Math.max(
-            -Math.PI / 2 + 0.02,
-            Math.min(Math.PI / 2 - 0.02, targetNode.pitch)
-          );
-          const rotAlpha = 1 - Math.exp(-ROUTE_ROT_LERP * dt);
-          yaw += normalizeAngle(targetYaw - yaw) * rotAlpha;
-          pitch += normalizeAngle(targetPitch - pitch) * rotAlpha;
-
-          if (horizDist <= ROUTE_ARRIVE_DIST) {
-            if (routeIndex + 1 < list.length) {
-              routeIndex += 1;
-              const nextNode = list[routeIndex];
-              statusEl.textContent = `順路再生中 (${activeRoute}${nextNode.index}): ${nextNode.name}`;
-            } else {
-              statusEl.textContent = `順路完了 (${activeRoute}${targetNode.index})`;
-              stopRoute();
-            }
-          }
-        } else {
-          stopRoute();
-        }
-      }
-
-      // 手動 WASD 入力（順路中でも上書き操作可能）
       let forwardInput = 0;
       let rightInput = 0;
       if (keys.has('KeyW') || keys.has('ArrowUp')) forwardInput += 1;
@@ -702,24 +617,20 @@
       if (keys.has('KeyD') || keys.has('ArrowRight')) rightInput += 1;
       if (keys.has('KeyA') || keys.has('ArrowLeft')) rightInput -= 1;
 
-      if (forwardInput !== 0 || rightInput !== 0) {
-        const forwardVec = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
-        const rightVec = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-        const manualDir = new THREE.Vector3();
-        manualDir.addScaledVector(forwardVec, forwardInput);
-        manualDir.addScaledVector(rightVec, rightInput);
-        if (manualDir.lengthSq() > 0) {
-          manualDir.normalize();
-          moveDirX = manualDir.x;
-          moveDirZ = manualDir.z;
-          customSpeed = MOVE_SPEED;
-        }
+      const forwardVec = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+      const rightVec = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+
+      const moveDir = new THREE.Vector3();
+      moveDir.addScaledVector(forwardVec, forwardInput);
+      moveDir.addScaledVector(rightVec, rightInput);
+      if (moveDir.lengthSq() > 0) {
+        moveDir.normalize();
       }
 
       const prevX = playerEyePos.x;
       const prevZ = playerEyePos.z;
-      const rawNextX = prevX + moveDirX * customSpeed * dt;
-      const rawNextZ = prevZ + moveDirZ * customSpeed * dt;
+      const rawNextX = prevX + moveDir.x * MOVE_SPEED * dt;
+      const rawNextZ = prevZ + moveDir.z * MOVE_SPEED * dt;
 
       const resolvedXZ = resolveHorizontalWithSlide(
         prevX,
@@ -735,7 +646,7 @@
       velocityY -= GRAVITY * dt;
       playerEyePos.y += velocityY * dt;
 
-      // 床すり抜け防止のため、中間補間点も含めて地面をサンプリング
+      // 床すり抜け防止のため中間補間点も含めて地面をサンプリング
       const midX = (prevX + playerEyePos.x) * 0.5;
       const midZ = (prevZ + playerEyePos.z) * 0.5;
       const groundNext = sampleGroundAt(playerEyePos.x, playerEyePos.y, playerEyePos.z, prevFeetY);
@@ -743,7 +654,6 @@
 
       let groundY = groundNext;
       if (groundMid !== null && (groundY === null || groundMid > groundY)) {
-        // 登れる段差（STEP_HEIGHT以内）なら中間点の床も考慮
         if (groundMid - prevFeetY <= STEP_HEIGHT) {
           groundY = groundMid;
         }
@@ -753,7 +663,6 @@
         const targetEyeY = groundY + EYE_OFFSET_Y;
         const currentFeetY = playerEyePos.y - EYE_OFFSET_Y;
 
-        // 接地中または落下中に床面以下へ入り込んだ場合は確実に床面（Y - 1.81 基準）へ戻す
         if (
           (isGrounded && Math.abs(groundY - currentFeetY) <= STEP_HEIGHT && velocityY <= 0) ||
           (playerEyePos.y <= targetEyeY && velocityY <= 0) ||
@@ -783,6 +692,7 @@
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
+      updateAnimatedMeshes(dt);
       updateFPS(dt);
       syncViewCameraAspect();
       renderer.render(scene, viewCamera);
