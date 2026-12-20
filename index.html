@@ -52,7 +52,7 @@
     #status {
       font-size: 13px;
       color: #cbd5e1;
-      max-width: 340px;
+      max-width: 460px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -120,13 +120,17 @@
   <div id="controls-panel">
     <div class="control-row">
       <label for="speed-range">速度</label>
-      <input type="range" id="speed-range" min="0" max="3" step="0.05" value="0.45" />
-      <span id="speed-val">0.45</span>
+      <input type="range" id="speed-range" min="0" max="3" step="0.05" value="0.6" />
+      <span id="speed-val">0.60</span>
     </div>
     <div class="control-row">
       <span>向き</span>
       <button class="btn" id="dir-btn" type="button">正転 (→)</button>
       <button class="btn" id="pause-btn" type="button">一時停止</button>
+    </div>
+    <div class="control-row">
+      <span>デバッグ</span>
+      <button class="btn" id="log-btn" type="button">階層をコンソール出力</button>
     </div>
   </div>
 
@@ -144,10 +148,10 @@
     const speedVal = document.getElementById('speed-val');
     const dirBtn = document.getElementById('dir-btn');
     const pauseBtn = document.getElementById('pause-btn');
+    const logBtn = document.getElementById('log-btn');
 
-    // 履帯アニメーション設定
-    let trackSpeed = parseFloat(speedRange.value); // 1秒あたりに進むコマ数
-    let trackDirection = 1; // 1: 正転 (1->2->...->47->1), -1: 逆転
+    let trackSpeed = parseFloat(speedRange.value);
+    let trackDirection = 1;
     let isPaused = false;
 
     speedRange.addEventListener('input', () => {
@@ -165,7 +169,6 @@
       pauseBtn.textContent = isPaused ? '再開' : '一時停止';
     });
 
-    // シーン・カメラ・レンダラー
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1e222a);
 
@@ -202,12 +205,27 @@
     let currentModel = null;
     let currentObjectUrl = null;
     const loader = new GLTFLoader();
-
-    // 各履帯ループのデータ構造:
-    // { nodes: THREE.Object3D[], waypoints: { pos: Vector3, quat: Quaternion }[], progress: number }
     let trackLoops = [];
 
+    logBtn.addEventListener('click', () => {
+      if (!currentModel) {
+        console.log('モデルが読み込まれていません');
+        return;
+      }
+      const list = [];
+      currentModel.traverse((obj) => {
+        list.push({
+          name: obj.name || '(無名)',
+          type: obj.type,
+          parent: obj.parent?.name || '(親なし)'
+        });
+      });
+      console.log('=== モデル階層一覧 ===', list);
+      alert(`全 ${list.length} オブジェクトをコンソール (F12) に出力しました`);
+    });
+
     function fitCameraToObject(object) {
+      object.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(object);
       if (box.isEmpty()) return;
 
@@ -232,14 +250,35 @@
     }
 
     /**
-     * 指定プレフィックス（"R" または "L"）の 1〜47 を収集し、
-     * ワールド座標・回転をウェイポイントとして記録する
+     * プレフィックス（"R" または "L"）と番号（1〜47）に一致するオブジェクトを探す
+     * 1. 完全一致（例: "R1"）
+     * 2. "R01" のようなゼロ埋め一致
+     * 3. "R1_..." などの先頭一致（数字の直後が数字以外）
      */
+    function findTrackNode(root, prefix, index) {
+      const exact = root.getObjectByName(`${prefix}${index}`);
+      if (exact) return exact;
+
+      const padded = `${prefix}${String(index).padStart(2, '0')}`;
+      const paddedObj = root.getObjectByName(padded);
+      if (paddedObj) return paddedObj;
+
+      let matched = null;
+      const regex = new RegExp(`^${prefix}0?${index}(?:[^0-9]|$)`);
+      root.traverse((obj) => {
+        if (!matched && obj.name && regex.test(obj.name)) {
+          matched = obj;
+        }
+      });
+      return matched;
+    }
+
     function buildTrackLoop(root, prefix, count = 47) {
+      root.updateMatrixWorld(true);
+
       const nodes = [];
       for (let i = 1; i <= count; i++) {
-        const targetName = `${prefix}${i}`;
-        const obj = root.getObjectByName(targetName);
+        const obj = findTrackNode(root, prefix, i);
         if (obj) {
           nodes.push(obj);
         }
@@ -247,9 +286,6 @@
 
       if (nodes.length < 2) return null;
 
-      root.updateMatrixWorld(true);
-
-      // 各ノードの初期ワールド座標・ワールド回転をウェイポイントとして保存
       const waypoints = nodes.map((obj) => {
         const pos = new THREE.Vector3();
         const quat = new THREE.Quaternion();
@@ -262,13 +298,10 @@
         prefix,
         nodes,
         waypoints,
-        progress: 0 // 0〜waypoints.length の連続値（各ノードの基準オフセットを加算して使う）
+        progress: 0
       };
     }
 
-    /**
-     * 毎フレーム、各履帯コマをウェイポイント間で滑らかに補間移動・回転させる
-     */
     function updateTracks(delta) {
       if (trackLoops.length === 0) return;
 
@@ -294,7 +327,6 @@
           const obj = loop.nodes[i];
           const parent = obj.parent;
 
-          // コマ i の現在のループ上位置（0〜n に正規化）
           let rawIndex = (i + loop.progress) % n;
           if (rawIndex < 0) rawIndex += n;
 
@@ -305,11 +337,9 @@
           const wpA = loop.waypoints[idxA];
           const wpB = loop.waypoints[idxB];
 
-          // ワールド空間で位置と回転を滑らかに補間
           tempWorldPos.lerpVectors(wpA.pos, wpB.pos, t);
           tempWorldQuat.slerpQuaternions(wpA.quat, wpB.quat, t);
 
-          // 親オブジェクトのワールド変換を考慮してローカル座標・ローカル回転へ変換
           if (parent) {
             parent.updateWorldMatrix(true, false);
             obj.position.copy(parent.worldToLocal(tempWorldPos.clone()));
@@ -325,7 +355,6 @@
       }
     }
 
-    // ファイル選択時の処理
     fileInput.addEventListener('change', (event) => {
       const file = event.target.files?.[0];
       if (!file) return;
@@ -349,16 +378,16 @@
         (gltf) => {
           currentModel = gltf.scene;
           scene.add(currentModel);
-          fitCameraToObject(currentModel);
 
           const rightLoop = buildTrackLoop(currentModel, 'R', 47);
           const leftLoop = buildTrackLoop(currentModel, 'L', 47);
-
           trackLoops = [rightLoop, leftLoop].filter(Boolean);
+
+          fitCameraToObject(currentModel);
 
           const rCount = rightLoop ? rightLoop.nodes.length : 0;
           const lCount = leftLoop ? leftLoop.nodes.length : 0;
-          statusEl.textContent = `${file.name} (R:${rCount}/47, L:${lCount}/47)`;
+          statusEl.textContent = `${file.name} | R:${rCount}/47, L:${lCount}/47`;
         },
         undefined,
         (error) => {
