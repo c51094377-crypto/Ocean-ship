@@ -49,7 +49,7 @@
       font-size: 13px;
       color: #e2e8f0;
     }
-    button {
+    button, select {
       padding: 6px 10px;
       border-radius: 6px;
       border: 1px solid rgba(255, 255, 255, 0.18);
@@ -58,19 +58,20 @@
       font-size: 13px;
       cursor: pointer;
     }
-    button:hover { background: #373e4d; }
+    button:hover, select:hover { background: #373e4d; }
     input[type="range"] {
       width: 100px;
       accent-color: #3b82f6;
       cursor: pointer;
     }
-    #status {
+    #status, #debug-rot {
       font-size: 12px;
       color: #cbd5e1;
-      max-width: 360px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+    }
+    #debug-rot {
+      width: 100%;
+      color: #93c5fd;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     #canvas-container { width: 100%; height: 100%; }
   </style>
@@ -97,7 +98,16 @@
       <span id="speed-value">1.5 駒/秒</span>
     </div>
 
+    <div class="control-group">
+      <label for="rot-mode">角度:</label>
+      <select id="rot-mode">
+        <option value="targetInit" selected>移動先メッシュの初期角度を適用</option>
+        <option value="pathLook">移動先座標へ向かう角度を計算</option>
+      </select>
+    </div>
+
     <span id="status">ファイル未選択</span>
+    <div id="debug-rot">初期角度情報: 未読み込み</div>
   </div>
 
   <div id="canvas-container"></div>
@@ -114,7 +124,9 @@
     const togglePlayBtn = document.getElementById('toggle-play');
     const speedSlider = document.getElementById('speed-slider');
     const speedValueEl = document.getElementById('speed-value');
+    const rotModeSelect = document.getElementById('rot-mode');
     const statusEl = document.getElementById('status');
+    const debugRotEl = document.getElementById('debug-rot');
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1e222a);
@@ -152,6 +164,15 @@
 
     const loader = new GLTFLoader();
 
+    function deg(rad) {
+      return ((rad * 180) / Math.PI).toFixed(1);
+    }
+
+    function formatEulerDeg(quat) {
+      const e = new THREE.Euler().setFromQuaternion(quat, 'XYZ');
+      return `(${deg(e.x)}°, ${deg(e.y)}°, ${deg(e.z)}°)`;
+    }
+
     togglePlayBtn.addEventListener('click', () => {
       isPlaying = !isPlaying;
       togglePlayBtn.textContent = isPlaying ? '一時停止' : '再生';
@@ -162,10 +183,10 @@
       speedValueEl.textContent = `${val.toFixed(1)} 駒/秒`;
     });
 
-    // 各メッシュの「変更しない初期値」を保持する
     function setupTrackSystem(root) {
       const prefixes = ['R', 'L'];
       const builtTracks = [];
+      const debugLines = [];
 
       for (const prefix of prefixes) {
         const meshes = [];
@@ -186,16 +207,23 @@
 
         if (meshes.length === TRACK_COUNT) {
           builtTracks.push({ prefix, meshes });
+          debugLines.push(
+            `${prefix}1=${formatEulerDeg(meshes[0].initQuat)} / ${prefix}2=${formatEulerDeg(meshes[1].initQuat)} / ${prefix}13=${formatEulerDeg(meshes[12].initQuat)}`
+          );
         }
       }
+
+      debugRotEl.textContent = debugLines.length > 0
+        ? `初期角度: ${debugLines.join(' | ')}`
+        : '初期角度: R1..48 / L1..48 が見つかりませんでした';
 
       trackPhase = 0;
       return builtTracks;
     }
 
-    // meshes[startIdx] が meshes[targetIdx] の座標へ向かうとき、
-    // meshes[targetIdx].initQuat（移動先メッシュの初期角度）を適用する
     function updateTracks(phase) {
+      const mode = rotModeSelect.value;
+
       for (const track of tracks) {
         const meshes = track.meshes;
         const n = meshes.length;
@@ -213,12 +241,26 @@
           const curMesh = meshes[curIdx];
           const nextMesh = meshes[nextIdx];
 
-          // 座標は現在位置から移動先位置へ補間
           mover.obj.position.lerpVectors(curMesh.initPos, nextMesh.initPos, t);
           mover.obj.scale.lerpVectors(curMesh.initScale, nextMesh.initScale, t);
 
-          // 角度は移動先メッシュの初期角度をそのまま適用
-          mover.obj.quaternion.copy(nextMesh.initQuat);
+          if (mode === 'targetInit') {
+            // 移動先メッシュ（nextMesh）の初期角度をそのまま適用
+            mover.obj.quaternion.copy(nextMesh.initQuat);
+          } else {
+            // 移動先座標へのベクトルから進行角度を算出
+            const dir = new THREE.Vector3().subVectors(nextMesh.initPos, curMesh.initPos);
+            if (dir.lengthSq() > 1e-10) {
+              dir.normalize();
+              const targetQuat = new THREE.Quaternion().setFromUnitVectors(
+                new THREE.Vector3(0, 0, 1),
+                dir
+              );
+              mover.obj.quaternion.copy(targetQuat);
+            } else {
+              mover.obj.quaternion.copy(nextMesh.initQuat);
+            }
+          }
         }
       }
     }
