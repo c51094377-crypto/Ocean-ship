@@ -23,7 +23,7 @@
       flex-wrap: wrap;
       align-items: center;
       gap: 10px;
-      background: rgba(30, 33, 40, 0.9);
+      background: rgba(30, 33, 40, 0.92);
       backdrop-filter: blur(8px);
       padding: 10px 14px;
       border-radius: 10px;
@@ -67,7 +67,7 @@
     #status {
       font-size: 12px;
       color: #cbd5e1;
-      max-width: 340px;
+      max-width: 360px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -162,7 +162,7 @@
       speedValueEl.textContent = `${val.toFixed(1)} 駒/秒`;
     });
 
-    // R1..R48 / L1..L48 の初期座標・初期回転配置をそのまま記録
+    // R1..R48 / L1..L48 のファイル内の初期座標・初期回転配置を保存
     function setupTrackSystem(root) {
       const prefixes = ['R', 'L'];
       const builtTracks = [];
@@ -178,8 +178,10 @@
 
           objects.push(obj);
           poses.push({
+            name,
             pos: obj.position.clone(),
             quat: obj.quaternion.clone(),
+            rot: obj.rotation.clone(),
             scale: obj.scale.clone(),
           });
         }
@@ -198,7 +200,8 @@
       return builtTracks;
     }
 
-    // 現在位置から移動先位置へ座標を補間し、移動先メッシュ（targetPose）の回転配置を適用
+    // baseIndex のメッシュが wrappedPos にあるとき、
+    // 移動先メッシュ（targetPose）の座標へ移動し、移動先メッシュの回転配置を適用する
     function updateTracks(phase) {
       for (const track of tracks) {
         for (const item of track.items) {
@@ -206,19 +209,20 @@
           const rawPos = (item.baseIndex + phase) % n;
           const wrappedPos = rawPos < 0 ? rawPos + n : rawPos;
 
+          // 現在いる区間（curIdx -> nextIdx）
           const curIdx = Math.floor(wrappedPos) % n;
           const nextIdx = (curIdx + 1) % n;
           const t = wrappedPos - Math.floor(wrappedPos);
 
           const curPose = item.poses[curIdx];
-          const targetPose = item.poses[nextIdx];
+          const nextPose = item.poses[nextIdx];
 
           // 座標は現在位置から移動先位置へ補間
-          item.obj.position.lerpVectors(curPose.pos, targetPose.pos, t);
-          item.obj.scale.lerpVectors(curPose.scale, targetPose.scale, t);
+          item.obj.position.lerpVectors(curPose.pos, nextPose.pos, t);
+          item.obj.scale.lerpVectors(curPose.scale, nextPose.scale, t);
 
-          // 回転は移動先メッシュ（targetPose）の回転配置を適用
-          item.obj.quaternion.copy(targetPose.quat);
+          // 移動先のメッシュ（nextPose）の回転配置を適用
+          item.obj.quaternion.copy(nextPose.quat);
         }
       }
     }
