@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
-  <title>GLB FPS Viewer</title>
+  <title>GLB FPS & Track Viewer</title>
   <style>
     * {
       box-sizing: border-box;
@@ -117,10 +117,10 @@
     const GRAVITY = 22.0;
     const JUMP_SPEED = 7.5;
 
-    // L1〜L47 / R1〜R47 メッシュの移動・回転スピード（ゆっくり滑らか）
-    const MESH_MOVE_SPEED = 2.2;
-    const MESH_ROT_SPEED = 2.2;
-    const MESH_ARRIVE_DIST = 0.04;
+    // 履帯（L1〜L47 / R1〜R47）の各コマの移動・角度追従スピード（ゆっくり滑らか）
+    const TRACK_MOVE_SPEED = 2.0;
+    const TRACK_ROT_SPEED = 2.0;
+    const TRACK_STEP_THRESHOLD = 0.02;
 
     const container = document.getElementById('canvas-container');
     const fileInput = document.getElementById('file-input');
@@ -159,7 +159,7 @@
     let currentModel = null;
     let currentObjectUrl = null;
     let collidableMeshes = [];
-    let animatedRouteMeshes = [];
+    let trackLinks = [];
 
     const playerEyePos = new THREE.Vector3(0, EYE_OFFSET_Y + 1, 4);
     let yaw = 0;
@@ -188,51 +188,39 @@
       return meshes;
     }
 
-    // "L1"〜"L47", "R1"〜"R47"（L01, L_1, L1.001, グループ内メッシュ等にも対応）を番号順に抽出
-    function parseLRCode(name) {
+    // "L1"〜"L47", "R1"〜"R47" 形式の履帯コマ名を抽出
+    function parseTrackLinkName(name) {
       if (!name) return null;
       const trimmed = name.trim();
-      // 先頭または区切り後の L/R + 1〜2桁の数字（1〜47）を検出
-      const m = trimmed.match(/^(?:mesh[_-]?)?([lr])[_-]?0*(\d{1,2})(?:[._-].*)?$/i);
-      if (!m) return null;
-      const side = m[1].toUpperCase();
-      const num = parseInt(m[2], 10);
+      const match = trimmed.match(/^(?:track[_-]?)?([lr])[_-]?0*(\d{1,2})(?:[._-].*)?$/i);
+      if (!match) return null;
+      const side = match[1].toUpperCase();
+      const num = parseInt(match[2], 10);
       if (num < 1 || num > 47) return null;
       return { side, num };
     }
 
-    function setupAnimatedRouteMeshes(root) {
+    // 各履帯コマ（L1→L2→...→L47→L1 / R1→R2→...→R47→R1）が次のコマの座標と角度へ巡回する設定を構築
+    function setupTrackLinks(root) {
       root.updateMatrixWorld(true);
       const mapL = new Map();
       const mapR = new Map();
 
       root.traverse((obj) => {
-        const parsed = parseLRCode(obj.name);
+        const parsed = parseTrackLinkName(obj.name);
         if (!parsed) return;
-
-        // 対象がメッシュでなければ配下の最初のメッシュを探す
-        let targetObj = obj;
-        if (!obj.isMesh) {
-          let childMesh = null;
-          obj.traverse((c) => {
-            if (!childMesh && c.isMesh) childMesh = c;
-          });
-          if (!childMesh) return;
-          targetObj = obj;
-        }
 
         const worldPos = new THREE.Vector3();
         const worldQuat = new THREE.Quaternion();
-        targetObj.getWorldPosition(worldPos);
-        targetObj.getWorldQuaternion(worldQuat);
+        obj.getWorldPosition(worldPos);
+        obj.getWorldQuaternion(worldQuat);
 
         const entry = {
-          obj: targetObj,
-          name: obj.name,
+          obj,
           side: parsed.side,
           index: parsed.num,
-          baseWorldPos: worldPos.clone(),
-          baseWorldQuat: worldQuat.clone()
+          initPos: worldPos.clone(),
+          initQuat: worldQuat.clone()
         };
 
         if (parsed.side === 'L' && !mapL.has(parsed.num)) {
@@ -245,66 +233,70 @@
       const listL = Array.from(mapL.values()).sort((a, b) => a.index - b.index);
       const listR = Array.from(mapR.values()).sort((a, b) => a.index - b.index);
 
-      const runners = [];
+      const links = [];
       for (const group of [listL, listR]) {
         if (group.length < 2) continue;
-        const slots = group.map((item) => ({
-          pos: item.baseWorldPos.clone(),
-          quat: item.baseWorldQuat.clone()
+
+        // 履帯ループ上の各ステーション（初期位置と初期角度）
+        const stations = group.map((item) => ({
+          pos: item.initPos.clone(),
+          quat: item.initQuat.clone()
         }));
 
         group.forEach((item, idx) => {
-          runners.push({
+          links.push({
             obj: item.obj,
-            slots,
-            currentTargetIdx: (idx + 1) % slots.length
+            stations,
+            // 各コマは自分の次のステーション（例: L1ならL2、L47ならL1）へ向かう
+            targetStationIdx: (idx + 1) % stations.length
           });
         });
       }
 
-      return { runners, countL: listL.length, countR: listR.length };
+      return { links, countL: listL.length, countR: listR.length };
     }
 
-    function updateAnimatedRouteMeshes(dt) {
-      if (animatedRouteMeshes.length === 0) return;
+    // 毎フレーム、各履帯コマを次のステーションの座標・角度へゆっくり滑らかに移動
+    function updateTrackLinks(dt) {
+      if (trackLinks.length === 0) return;
 
-      const tmpPos = new THREE.Vector3();
-      const tmpQuat = new THREE.Quaternion();
+      const curPos = new THREE.Vector3();
+      const curQuat = new THREE.Quaternion();
       const parentInvQuat = new THREE.Quaternion();
-      const localTargetPos = new THREE.Vector3();
-      const localTargetQuat = new THREE.Quaternion();
+      const localPos = new THREE.Vector3();
+      const localQuat = new THREE.Quaternion();
 
-      const moveAlpha = Math.min(1, MESH_MOVE_SPEED * dt);
-      const rotAlpha = Math.min(1, MESH_ROT_SPEED * dt);
+      const moveAlpha = 1 - Math.exp(-TRACK_MOVE_SPEED * dt);
+      const rotAlpha = 1 - Math.exp(-TRACK_ROT_SPEED * dt);
 
-      for (const item of animatedRouteMeshes) {
-        const { obj, slots } = item;
-        const goal = slots[item.currentTargetIdx];
+      for (const link of trackLinks) {
+        const { obj, stations } = link;
+        const goal = stations[link.targetStationIdx];
 
-        obj.getWorldPosition(tmpPos);
-        obj.getWorldQuaternion(tmpQuat);
+        obj.getWorldPosition(curPos);
+        obj.getWorldQuaternion(curQuat);
 
-        tmpPos.lerp(goal.pos, moveAlpha);
-        tmpQuat.slerp(goal.quat, rotAlpha);
+        curPos.lerp(goal.pos, moveAlpha);
+        curQuat.slerp(goal.quat, rotAlpha);
 
         if (obj.parent) {
           obj.parent.updateWorldMatrix(true, false);
-          localTargetPos.copy(tmpPos);
-          obj.parent.worldToLocal(localTargetPos);
-          obj.position.copy(localTargetPos);
+          localPos.copy(curPos);
+          obj.parent.worldToLocal(localPos);
+          obj.position.copy(localPos);
 
           obj.parent.getWorldQuaternion(parentInvQuat).invert();
-          localTargetQuat.copy(parentInvQuat).multiply(tmpQuat);
-          obj.quaternion.copy(localTargetQuat);
+          localQuat.copy(parentInvQuat).multiply(curQuat);
+          obj.quaternion.copy(localQuat);
         } else {
-          obj.position.copy(tmpPos);
-          obj.quaternion.copy(tmpQuat);
+          obj.position.copy(curPos);
+          obj.quaternion.copy(curQuat);
         }
 
-        const dist = tmpPos.distanceTo(goal.pos);
-        const angleDiff = tmpQuat.angleTo(goal.quat);
-        if (dist <= MESH_ARRIVE_DIST && angleDiff <= 0.05) {
-          item.currentTargetIdx = (item.currentTargetIdx + 1) % slots.length;
+        const dist = curPos.distanceTo(goal.pos);
+        const angleDiff = curQuat.angleTo(goal.quat);
+        if (dist <= TRACK_STEP_THRESHOLD && angleDiff <= 0.04) {
+          link.targetStationIdx = (link.targetStationIdx + 1) % stations.length;
         }
       }
 
@@ -497,7 +489,7 @@
       }
 
       collidableMeshes = [];
-      animatedRouteMeshes = [];
+      trackLinks = [];
       currentObjectUrl = URL.createObjectURL(file);
 
       loader.load(
@@ -507,8 +499,8 @@
           scene.add(currentModel);
 
           collidableMeshes = collectMeshes(currentModel);
-          const { runners, countL, countR } = setupAnimatedRouteMeshes(currentModel);
-          animatedRouteMeshes = runners;
+          const { links, countL, countR } = setupTrackLinks(currentModel);
+          trackLinks = links;
 
           const foundCam = findCameraNamedCamera(currentModel);
           applyCameraSettingsFromGLB(foundCam);
@@ -542,7 +534,7 @@
           }
 
           resetPosition();
-          statusEl.textContent = `${file.name} | L:${countL}個 / R:${countR}個（巡回稼働中:${animatedRouteMeshes.length}）`;
+          statusEl.textContent = `${file.name} | 履帯 L:${countL} / R:${countR} 稼働中`;
         },
         undefined,
         (error) => {
@@ -688,7 +680,7 @@
       const dt = Math.min((now - lastTime) / 1000, 0.05);
       lastTime = now;
 
-      updateAnimatedRouteMeshes(dt);
+      updateTrackLinks(dt);
       updateFPS(dt);
       syncViewCameraAspect();
       renderer.render(scene, viewCamera);
