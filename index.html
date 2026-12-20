@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GLB Viewer - Track Animation</title>
+  <title>GLB Viewer - Track Loop</title>
   <style>
     * {
       box-sizing: border-box;
@@ -41,7 +41,6 @@
       cursor: pointer;
       font-size: 14px;
       font-weight: 600;
-      transition: background 0.2s;
     }
     .file-label:hover {
       background: #2563eb;
@@ -52,7 +51,7 @@
     #status {
       font-size: 13px;
       color: #cbd5e1;
-      max-width: 460px;
+      max-width: 480px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -120,17 +119,13 @@
   <div id="controls-panel">
     <div class="control-row">
       <label for="speed-range">速度</label>
-      <input type="range" id="speed-range" min="0" max="3" step="0.05" value="0.6" />
-      <span id="speed-val">0.60</span>
+      <input type="range" id="speed-range" min="0" max="5" step="0.05" value="1.0" />
+      <span id="speed-val">1.00</span>
     </div>
     <div class="control-row">
       <span>向き</span>
       <button class="btn" id="dir-btn" type="button">正転 (→)</button>
       <button class="btn" id="pause-btn" type="button">一時停止</button>
-    </div>
-    <div class="control-row">
-      <span>デバッグ</span>
-      <button class="btn" id="log-btn" type="button">階層をコンソール出力</button>
     </div>
   </div>
 
@@ -148,9 +143,8 @@
     const speedVal = document.getElementById('speed-val');
     const dirBtn = document.getElementById('dir-btn');
     const pauseBtn = document.getElementById('pause-btn');
-    const logBtn = document.getElementById('log-btn');
 
-    let trackSpeed = parseFloat(speedRange.value);
+    let trackSpeed = parseFloat(speedRange.value); // 1秒あたりに進むコマ数
     let trackDirection = 1;
     let isPaused = false;
 
@@ -207,85 +201,47 @@
     const loader = new GLTFLoader();
     let trackLoops = [];
 
-    logBtn.addEventListener('click', () => {
-      if (!currentModel) {
-        console.log('モデルが読み込まれていません');
-        return;
-      }
-      const list = [];
-      currentModel.traverse((obj) => {
-        list.push({
-          name: obj.name || '(無名)',
-          type: obj.type,
-          parent: obj.parent?.name || '(親なし)'
-        });
-      });
-      console.log('=== モデル階層一覧 ===', list);
-      alert(`全 ${list.length} オブジェクトをコンソール (F12) に出力しました`);
-    });
-
-    function fitCameraToObject(object) {
+    function focusCameraOnObject(object) {
       object.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(object);
       if (box.isEmpty()) return;
 
       const size = box.getSize(new THREE.Vector3());
       const center = box.getCenter(new THREE.Vector3());
-
-      object.position.sub(center);
-      object.updateMatrixWorld(true);
-
       const maxDim = Math.max(size.x, size.y, size.z);
       const fov = camera.fov * (Math.PI / 180);
-      let cameraZ = Math.abs(maxDim / 2 / Math.tan(fov / 2)) * 1.6;
-      cameraZ = Math.max(cameraZ, 0.5);
+      let dist = Math.abs(maxDim / 2 / Math.tan(fov / 2)) * 1.6;
+      dist = Math.max(dist, 0.5);
 
-      camera.position.set(cameraZ * 0.7, cameraZ * 0.5, cameraZ);
-      camera.near = Math.max(maxDim / 100, 0.001);
-      camera.far = Math.max(maxDim * 100, 100);
+      controls.target.copy(center);
+      camera.position.set(
+        center.x + dist * 0.7,
+        center.y + dist * 0.5,
+        center.z + dist
+      );
+      camera.near = Math.max(maxDim / 200, 0.001);
+      camera.far = Math.max(maxDim * 200, 100);
       camera.updateProjectionMatrix();
-
-      controls.target.set(0, 0, 0);
       controls.update();
     }
 
-    /**
-     * プレフィックス（"R" または "L"）と番号（1〜47）に一致するオブジェクトを探す
-     * 1. 完全一致（例: "R1"）
-     * 2. "R01" のようなゼロ埋め一致
-     * 3. "R1_..." などの先頭一致（数字の直後が数字以外）
-     */
-    function findTrackNode(root, prefix, index) {
-      const exact = root.getObjectByName(`${prefix}${index}`);
-      if (exact) return exact;
-
-      const padded = `${prefix}${String(index).padStart(2, '0')}`;
-      const paddedObj = root.getObjectByName(padded);
-      if (paddedObj) return paddedObj;
-
-      let matched = null;
-      const regex = new RegExp(`^${prefix}0?${index}(?:[^0-9]|$)`);
-      root.traverse((obj) => {
-        if (!matched && obj.name && regex.test(obj.name)) {
-          matched = obj;
-        }
-      });
-      return matched;
-    }
-
-    function buildTrackLoop(root, prefix, count = 47) {
-      root.updateMatrixWorld(true);
-
+    function collectTrackNodes(root, prefix, count = 47) {
       const nodes = [];
       for (let i = 1; i <= count; i++) {
-        const obj = findTrackNode(root, prefix, i);
+        const obj = root.getObjectByName(`${prefix}${i}`);
         if (obj) {
           nodes.push(obj);
         }
       }
+      return nodes;
+    }
 
+    function buildTrackLoop(root, prefix, count = 47) {
+      root.updateMatrixWorld(true);
+      const nodes = collectTrackNodes(root, prefix, count);
       if (nodes.length < 2) return null;
 
+      // 各ノードの初期ワールド座標・ワールド回転をウェイポイントとして保存
       const waypoints = nodes.map((obj) => {
         const pos = new THREE.Vector3();
         const quat = new THREE.Quaternion();
@@ -295,62 +251,67 @@
       });
 
       return {
-        prefix,
         nodes,
         waypoints,
-        progress: 0
+        offset: 0
       };
     }
+
+    const tmpWorldPos = new THREE.Vector3();
+    const tmpWorldQuat = new THREE.Quaternion();
+    const tmpParentQuat = new THREE.Quaternion();
+    const tmpInvParentQuat = new THREE.Quaternion();
+
+    function applyTrackTransform(obj, worldPos, worldQuat) {
+      const parent = obj.parent;
+      if (parent) {
+        parent.updateMatrixWorld(true);
+        tmpWorldPos.copy(worldPos);
+        parent.worldToLocal(tmpWorldPos);
+        obj.position.copy(tmpWorldPos);
+
+        parent.getWorldQuaternion(tmpParentQuat);
+        tmpInvParentQuat.copy(tmpParentQuat).invert();
+        obj.quaternion.copy(tmpInvParentQuat).multiply(worldQuat);
+      } else {
+        obj.position.copy(worldPos);
+        obj.quaternion.copy(worldQuat);
+      }
+      obj.matrixAutoUpdate = true;
+      obj.updateMatrix();
+      obj.updateMatrixWorld(true);
+    }
+
+    const interpPos = new THREE.Vector3();
+    const interpQuat = new THREE.Quaternion();
 
     function updateTracks(delta) {
       if (trackLoops.length === 0) return;
 
-      if (!isPaused) {
-        for (const loop of trackLoops) {
-          const n = loop.waypoints.length;
-          loop.progress = (loop.progress + delta * trackSpeed * trackDirection) % n;
-          if (loop.progress < 0) {
-            loop.progress += n;
-          }
-        }
-      }
-
-      const tempWorldPos = new THREE.Vector3();
-      const tempWorldQuat = new THREE.Quaternion();
-      const parentWorldQuat = new THREE.Quaternion();
-      const invParentWorldQuat = new THREE.Quaternion();
-
       for (const loop of trackLoops) {
         const n = loop.waypoints.length;
 
+        if (!isPaused) {
+          loop.offset = (loop.offset + delta * trackSpeed * trackDirection) % n;
+          if (loop.offset < 0) {
+            loop.offset += n;
+          }
+        }
+
         for (let i = 0; i < n; i++) {
           const obj = loop.nodes[i];
-          const parent = obj.parent;
-
-          let rawIndex = (i + loop.progress) % n;
-          if (rawIndex < 0) rawIndex += n;
-
-          const idxA = Math.floor(rawIndex) % n;
+          const posFloat = (i + loop.offset) % n;
+          const idxA = Math.floor(posFloat) % n;
           const idxB = (idxA + 1) % n;
-          const t = rawIndex - Math.floor(rawIndex);
+          const alpha = posFloat - Math.floor(posFloat);
 
           const wpA = loop.waypoints[idxA];
           const wpB = loop.waypoints[idxB];
 
-          tempWorldPos.lerpVectors(wpA.pos, wpB.pos, t);
-          tempWorldQuat.slerpQuaternions(wpA.quat, wpB.quat, t);
+          interpPos.lerpVectors(wpA.pos, wpB.pos, alpha);
+          interpQuat.slerpQuaternions(wpA.quat, wpB.quat, alpha);
 
-          if (parent) {
-            parent.updateWorldMatrix(true, false);
-            obj.position.copy(parent.worldToLocal(tempWorldPos.clone()));
-
-            parent.getWorldQuaternion(parentWorldQuat);
-            invParentWorldQuat.copy(parentWorldQuat).invert();
-            obj.quaternion.copy(invParentWorldQuat).multiply(tempWorldQuat);
-          } else {
-            obj.position.copy(tempWorldPos);
-            obj.quaternion.copy(tempWorldQuat);
-          }
+          applyTrackTransform(obj, interpPos, interpQuat);
         }
       }
     }
@@ -378,12 +339,13 @@
         (gltf) => {
           currentModel = gltf.scene;
           scene.add(currentModel);
+          currentModel.updateMatrixWorld(true);
 
           const rightLoop = buildTrackLoop(currentModel, 'R', 47);
           const leftLoop = buildTrackLoop(currentModel, 'L', 47);
           trackLoops = [rightLoop, leftLoop].filter(Boolean);
 
-          fitCameraToObject(currentModel);
+          focusCameraOnObject(currentModel);
 
           const rCount = rightLoop ? rightLoop.nodes.length : 0;
           const lCount = leftLoop ? leftLoop.nodes.length : 0;
