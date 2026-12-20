@@ -117,7 +117,7 @@
     const GRAVITY = 22.0;
     const JUMP_SPEED = 7.5;
 
-    // L1→L2→...→L47→L1 / R1→R2→...→R47→R1 の移動・回転スピード（ゆっくり滑らか）
+    // 履帯メッシュの移動・回転スピード（ゆっくり滑らか）
     const TRACK_MOVE_SPEED = 2.0;
     const TRACK_ROT_SPEED = 2.0;
     const TRACK_ARRIVE_DIST = 0.02;
@@ -188,65 +188,64 @@
       return meshes;
     }
 
-    // "L1"〜"L47" および "R1"〜"R47" の厳密名のみ取得
-    function parseExactLR1to47(name) {
+    // L1〜L47 / R1〜R47 の単体メッシュをそれぞれ独立して収集し、順番（L1→L2…→L47→L1 / R1→R2…→R47→R1）で循環させる
+    function parseSingleLR(name) {
       if (!name) return null;
       const m = name.match(/^([LR])([1-9]|[1-3][0-9]|4[0-7])$/);
       if (!m) return null;
       return { side: m[1], num: parseInt(m[2], 10) };
     }
 
+    function buildLoopForSeries(items) {
+      if (items.length < 2) return [];
+      const sorted = items.slice().sort((a, b) => a.num - b.num);
+      const waypoints = sorted.map((it) => ({
+        pos: it.pos.clone(),
+        quat: it.quat.clone()
+      }));
+
+      return sorted.map((it, idx) => ({
+        mesh: it.mesh,
+        waypoints,
+        targetIdx: (idx + 1) % waypoints.length
+      }));
+    }
+
     function setupTrackLinks(root) {
       root.updateMatrixWorld(true);
-      const mapL = new Map();
-      const mapR = new Map();
+      const singlesL = [];
+      const singlesR = [];
 
       root.traverse((obj) => {
-        const parsed = parseExactLR1to47(obj.name);
+        if (!obj.isMesh) return;
+        const parsed = parseSingleLR(obj.name);
         if (!parsed) return;
 
-        const worldPos = new THREE.Vector3();
-        const worldQuat = new THREE.Quaternion();
-        obj.getWorldPosition(worldPos);
-        obj.getWorldQuaternion(worldQuat);
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        obj.getWorldPosition(pos);
+        obj.getWorldQuaternion(quat);
 
-        const entry = {
-          obj,
-          index: parsed.num,
-          pos: worldPos.clone(),
-          quat: worldQuat.clone()
+        const record = {
+          mesh: obj,
+          num: parsed.num,
+          pos,
+          quat
         };
 
         if (parsed.side === 'L') {
-          mapL.set(parsed.num, entry);
+          singlesL.push(record);
         } else {
-          mapR.set(parsed.num, entry);
+          singlesR.push(record);
         }
       });
 
-      const listL = Array.from(mapL.values()).sort((a, b) => a.index - b.index);
-      const listR = Array.from(mapR.values()).sort((a, b) => a.index - b.index);
+      const links = [
+        ...buildLoopForSeries(singlesL),
+        ...buildLoopForSeries(singlesR)
+      ];
 
-      const links = [];
-      for (const group of [listL, listR]) {
-        if (group.length < 2) continue;
-
-        const stations = group.map((item) => ({
-          pos: item.pos.clone(),
-          quat: item.quat.clone()
-        }));
-
-        // L1→L2→...→L47→L1（またはR1→R2→...→R47→R1）の順番で次のステーションへ進める
-        group.forEach((item, idx) => {
-          links.push({
-            obj: item.obj,
-            stations,
-            nextIdx: (idx + 1) % stations.length
-          });
-        });
-      }
-
-      return { links, countL: listL.length, countR: listR.length };
+      return { links, countL: singlesL.length, countR: singlesR.length };
     }
 
     function updateTrackLinks(dt) {
@@ -262,34 +261,34 @@
       const rotAlpha = 1 - Math.exp(-TRACK_ROT_SPEED * dt);
 
       for (const link of trackLinks) {
-        const { obj, stations } = link;
-        const goal = stations[link.nextIdx];
+        const { mesh, waypoints } = link;
+        const goal = waypoints[link.targetIdx];
 
-        obj.getWorldPosition(curPos);
-        obj.getWorldQuaternion(curQuat);
+        mesh.getWorldPosition(curPos);
+        mesh.getWorldQuaternion(curQuat);
 
         curPos.lerp(goal.pos, moveAlpha);
         curQuat.slerp(goal.quat, rotAlpha);
 
-        if (obj.parent) {
-          obj.parent.updateWorldMatrix(true, false);
+        if (mesh.parent) {
+          mesh.parent.updateWorldMatrix(true, false);
           localPos.copy(curPos);
-          obj.parent.worldToLocal(localPos);
-          obj.position.copy(localPos);
+          mesh.parent.worldToLocal(localPos);
+          mesh.position.copy(localPos);
 
-          obj.parent.getWorldQuaternion(parentInvQuat).invert();
+          mesh.parent.getWorldQuaternion(parentInvQuat).invert();
           localQuat.copy(parentInvQuat).multiply(curQuat);
-          obj.quaternion.copy(localQuat);
+          mesh.quaternion.copy(localQuat);
         } else {
-          obj.position.copy(curPos);
-          obj.quaternion.copy(curQuat);
+          mesh.position.copy(curPos);
+          mesh.quaternion.copy(curQuat);
         }
 
         if (
           curPos.distanceTo(goal.pos) <= TRACK_ARRIVE_DIST &&
           curQuat.angleTo(goal.quat) <= 0.03
         ) {
-          link.nextIdx = (link.nextIdx + 1) % stations.length;
+          link.targetIdx = (link.targetIdx + 1) % waypoints.length;
         }
       }
 
